@@ -1,0 +1,50 @@
+name: Auto Release Zip Updates
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'PkgMergeGui-linux-x64.zip'
+      - 'PkgMergeGui-win-x64.zip'
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Grants write access to create tags and releases
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Assets and Unzip
+        run: |
+          mkdir -p dist/assets
+
+          # Copy and extract Linux zip if present
+          if [ -f "PkgMergeGui-linux-x64.zip" ]; then
+            cp PkgMergeGui-linux-x64.zip dist/assets/
+            unzip -o PkgMergeGui-linux-x64.zip -d dist/assets/
+          fi
+
+          # Copy and extract Windows zip if present
+          if [ -f "PkgMergeGui-win-x64.zip" ]; then
+            cp PkgMergeGui-win-x64.zip dist/assets/
+            unzip -o PkgMergeGui-win-x64.zip -d dist/assets/
+          fi
+
+      - name: Create Auto-Incremented GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Uses the GitHub Actions execution counter for incremental versioning
+          TAG="v1.0.${{ github.run_number }}"
+
+          echo "Creating Release $TAG..."
+
+          # Publish release with original zips and raw extracted files
+          gh release create "$TAG" \
+            --title "Release $TAG" \
+            --notes "Automated release triggered by zip push ($GITHUB_SHA)" \
+            $(find dist/assets -type f)
