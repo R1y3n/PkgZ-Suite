@@ -46,5 +46,5 @@ jobs:
           # Publish release with original zips and raw extracted files
           gh release create "$TAG" \
             --title "Release $TAG" \
-            --notes "Automated release triggered by zip push ($GITHUB_SHA)" \
+            --notes "Release version $TAG, **for windows pick PkgMergeGui.exe**, for linux pick (PkgMergeGui, PkgMergeGui.bin) ($GITHUB_SHA)" \
             $(find dist/assets -type f)
