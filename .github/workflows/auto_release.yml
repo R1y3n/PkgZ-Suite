@@ -33,4 +33,8 @@ jobs:
 
           gh release create "$TAG" $FILES \
             --title "Release $TAG" \
-            --notes "release version $TAG, for **WINDOWS** pick PkgMergeGui-win-x64.zip, for **linux** pick PkgMergeGui-linux-x64.zip,hash : ($GITHUB_SHA)"
+            --notes "release version $TAG,
+for **WINDOWS** pick PkgMergeGui-win-x64.zip
+for **LINUX** pick PkgMergeGui-linux-x64.zip
+no dependencies required
+hash : ($GITHUB_SHA)"
