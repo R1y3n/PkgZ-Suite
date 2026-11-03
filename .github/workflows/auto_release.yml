@@ -21,20 +21,21 @@ jobs:
       - name: Create Auto-Incremented GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NOTES: |
+            release version v1.0.${{ github.run_number }}
+            for **WINDOWS** pick PkgMergeGui-win-x64.zip
+            for **LINUX** pick PkgMergeGui-linux-x64.zip
+            no dependencies required
+            hash: ${{ github.sha }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
 
-          # Collect present zip archives
           FILES=""
           [ -f "PkgMergeGui-linux-x64.zip" ] && FILES="$FILES PkgMergeGui-linux-x64.zip"
           [ -f "PkgMergeGui-win-x64.zip" ] && FILES="$FILES PkgMergeGui-win-x64.zip"
 
-          echo "Creating Release $TAG with files: $FILES"
+          echo "Creating Release $TAG..."
 
           gh release create "$TAG" $FILES \
             --title "Release $TAG" \
-            --notes "release version $TAG,
-for **WINDOWS** pick PkgMergeGui-win-x64.zip
-for **LINUX** pick PkgMergeGui-linux-x64.zip
-no dependencies required
-hash : ($GITHUB_SHA)"
+            --notes "$RELEASE_NOTES"
