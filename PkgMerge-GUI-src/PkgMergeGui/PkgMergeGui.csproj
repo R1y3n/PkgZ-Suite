@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <JsonSerializerIsReflectionDisabled>true</JsonSerializerIsReflectionDisabled>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
+    <!-- Hides the console window on Windows once published; harmless on Linux/macOS (ignored). -->
+    <OutputType Condition="'$(Configuration)'=='Release'">WinExe</OutputType>
+    <UseWindowsForms>false</UseWindowsForms>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <AssemblyName>PkgMergeGui</AssemblyName>
+    <RootNamespace>PkgMergeGui</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../LibOrbisPkg/LibOrbisPkg.Core/LibOrbisPkg.Core.csproj" />
+    <ProjectReference Include="../PkgMerge/PkgMerge.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot\**\*" />
+  </ItemGroup>
+  <!-- ZlibEngine calls the runtime's compression ABI directly. Keep that native asset in the
+       single-file native bundle; the linker cannot infer it from the DllImport string. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
+    <NativeCopyLocalItems Include="$(NuGetPackageRoot)microsoft.netcore.app.runtime.$(RuntimeIdentifier)\*\runtimes\$(RuntimeIdentifier)\native\libSystem.IO.Compression.Native.so">
+      <AssetType>runtime</AssetType>
+      <CopyLocal>true</CopyLocal>
+    </NativeCopyLocalItems>
+  </ItemGroup>
+</Project>

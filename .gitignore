@@ -1,0 +1,16 @@
+# Build output
+**/bin/
+**/obj/
+PkgMerge-GUI-src/dist/
+
+# Local packages / scratch
+*.pkg
+PkgMerge-bin/
+PLAN.md
+v2/
+v4/
+note.txt
+*.bak
+
+# OS / editor noise
+.DS_Store
