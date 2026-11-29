@@ -6,7 +6,7 @@ const saved = localStorage.getItem('fpkgz-theme');
 if (saved === 'light' || saved === 'dark') root.dataset.theme = saved;
 
 function syncIcon() {
-  icon.textContent = root.dataset.theme === 'light' ? '☀' : '☾';
+  icon.textContent = root.dataset.theme === 'light' ? 'L' : 'D';
 }
 syncIcon();
 
