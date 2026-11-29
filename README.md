@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="PkgMerge — PS4 package toolkit" width="100%">
+  <img src="assets/logo.png" width="200" height="200" alt="FPKGZ - PS4 dev by R1y3n" width="100%">
 </p>
 
 <p align="center">
