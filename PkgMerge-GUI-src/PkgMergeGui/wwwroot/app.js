@@ -41,6 +41,7 @@ const ICONS = {
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
   chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>',
   sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>',
   moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
 };
@@ -166,7 +167,7 @@ function renderPick() {
       ${pickRowHtml('base', 'Base game (.pkg)', 'The original game file', p.base, p.baseInfo)}
       ${pickRowHtml('update', 'Update (.pkg)', 'The update file for the same game', p.update, p.updateInfo)}
       ${pickRowHtml('outDir', 'Save merged file to...', 'Choose a folder with enough free space', p.outDir, null)}
-      <button class="btn" id="p-continue" ${ready ? '' : 'disabled'} style="margin-top:18px">Continue</button>
+      <button class="btn" id="p-continue" ${ready ? '' : 'disabled'} style="margin-top:18px">Merge</button>
     </div>`;
   App.querySelectorAll('[data-pick]').forEach(el => el.onclick = () => startPick(el.dataset.pick));
   const btn = document.getElementById('p-continue');
@@ -388,6 +389,7 @@ function renderSettings() {
   const s = S.settings;
   App.innerHTML = `
     <div class="card">
+      <button class="btn ghost backbtn" id="s-back">${ICONS.back}<span>Back to menu</span></button>
       <h1>Settings</h1>
       <h2 style="margin-top:14px">Appearance</h2>
       <div class="seg" id="theme-seg">
@@ -403,8 +405,8 @@ function renderSettings() {
         </div>
       </div>
       <hr class="sep">
-      <p class="lead" style="margin-bottom:6px">PkgMerge keeps itself up to date automatically in the background, so you're always on the version that works correctly with your console.</p>
-      <a class="linklike" href="https://github.com/${esc(window.__repo || '')}" target="_blank" rel="noopener">View on GitHub</a>
+      <p class="lead" style="margin-bottom:6px">FpkgZ keeps itself up to date automatically in the background, so you're always on the version that works correctly with your console.</p>
+      <a class="linklike" href="https://github.com/${esc(window.__repo || '')}" target="https://github.com/R1y3n/PkgZ-Suite/" rel="noopener">View on GitHub</a>
       <hr class="sep">
       <button class="btn secondary" id="s-quit">Quit PkgMerge</button>
     </div>`;
@@ -412,6 +414,7 @@ function renderSettings() {
     S.settings.theme = b.dataset.t; applyTheme(b.dataset.t); await api.post('/api/settings', { theme: b.dataset.t }); render();
   });
   document.getElementById('tel-toggle').onchange = async (e) => { S.settings.telemetryEnabled = e.target.checked; await api.post('/api/settings', { telemetryEnabled: e.target.checked }); };
+  document.getElementById('s-back').onclick = () => { S.screen = S.job ? 'progress' : (S.preflight ? 'preflight' : 'pick'); render(); };
   document.getElementById('s-quit').onclick = async () => { await api.post('/api/quit'); window.close(); };
 }
 

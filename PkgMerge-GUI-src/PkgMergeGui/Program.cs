@@ -78,6 +78,7 @@ static class Program
         server.Map("GET", "/", (req, res) => res.SendBytes(Assets.Read("index.html"), "text/html; charset=utf-8"));
         server.Map("GET", "/app.js", (req, res) => res.SendBytes(Assets.Read("app.js"), "application/javascript; charset=utf-8"));
         server.Map("GET", "/styles.css", (req, res) => res.SendBytes(Assets.Read("styles.css"), "text/css; charset=utf-8"));
+        server.Map("GET", "/logo.png", (req, res) => res.SendBytes(Assets.Read("logo.png"), "image/png"));
 
         server.Map("POST", "/api/heartbeat", (req, res) => { Program.Heartbeat(); res.SendJson(new BoolResponse(true)); });
 

@@ -40,7 +40,7 @@ body{
   display:flex; align-items:center; gap:10px; padding:10px 16px; flex:0 0 auto;
   border-bottom:1px solid var(--border); -webkit-app-region:drag; user-select:none;
 }
-.titlebar .logo{width:22px;height:22px;flex:0 0 auto}
+.titlebar .logo{height:24px;width:auto;flex:0 0 auto;display:block}
 .titlebar .name{font-weight:650; font-size:14px; letter-spacing:.2px}
 .titlebar .spacer{flex:1}
 .iconbtn{
@@ -94,6 +94,8 @@ p.lead{color:var(--text-dim); margin:0 0 18px; font-size:14.5px}
 .btn.secondary:hover{background:var(--border)}
 .btn.ghost{background:transparent; color:var(--text-dim); width:auto; padding:8px 12px}
 .btn.ghost:hover{background:var(--bg-soft); color:var(--text)}
+.btn.ghost svg{width:16px;height:16px}
+.backbtn{margin:-4px 0 10px; padding-left:8px}
 .row{display:flex; gap:10px}
 .row .btn{flex:1}
 .banner{display:flex; gap:10px; align-items:flex-start; padding:13px 14px; border-radius:var(--radius-sm); font-size:13.5px; margin-bottom:14px}
