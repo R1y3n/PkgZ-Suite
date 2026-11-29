@@ -1,47 +1,60 @@
-name: Auto Release Zip Updates
+name: Build & Release
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
     paths:
-      - 'PkgMergeGui-linux-x64.zip'
-      - 'PkgMergeGui-win-x64.zip'
+      - 'PkgMerge-GUI-src/**'
+      - '.github/workflows/auto_release.yml'
+
+permissions:
+  contents: write
 
 jobs:
-  publish-release:
+  release:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Generate SHA-256 checksums
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build Linux and Windows packages
+        env:
+          PKGMERGE_VERSION: 1.0.${{ github.run_number }}
         run: |
+          set -euo pipefail
+          cd PkgMerge-GUI-src
+          chmod +x devbuild.sh devbuild-win.sh
+          ./devbuild.sh
+          ./devbuild-win.sh
+          cd ..
           sha256sum PkgMergeGui-linux-x64.zip PkgMergeGui-win-x64.zip > checksums.txt
           cat checksums.txt
 
-      - name: Create Auto-Incremented GitHub Release
+      - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_NOTES: |
-            release version v1.0.${{ github.run_number }}
-            for **WINDOWS** pick PkgMergeGui-win-x64.zip
-            for **LINUX** pick PkgMergeGui-linux-x64.zip
-            no dependencies required
-            hash: ${{ github.sha }}
+          VERSION: 1.0.${{ github.run_number }}
         run: |
-          TAG="v1.0.${{ github.run_number }}"
-
-          FILES=""
-          [ -f "PkgMergeGui-linux-x64.zip" ] && FILES="$FILES PkgMergeGui-linux-x64.zip"
-          [ -f "PkgMergeGui-win-x64.zip" ] && FILES="$FILES PkgMergeGui-win-x64.zip"
-          [ -f "checksums.txt" ] && FILES="$FILES checksums.txt"
-
-          echo "Creating Release $TAG..."
-
-          gh release create "$TAG" $FILES \
+          set -euo pipefail
+          TAG="v$VERSION"
+          gh release create "$TAG" \
+            PkgMergeGui-linux-x64.zip \
+            PkgMergeGui-win-x64.zip \
+            checksums.txt \
+            --target "$GITHUB_SHA" \
             --title "Release $TAG" \
-            --notes "$RELEASE_NOTES"
+            --notes "PkgMerge $TAG
+
+          **Windows** — PkgMergeGui-win-x64.zip
+          **Linux** — PkgMergeGui-linux-x64.zip
+
+          Verify downloads against checksums.txt.
+          Built from $GITHUB_SHA."

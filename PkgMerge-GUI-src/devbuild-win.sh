@@ -4,6 +4,9 @@ set -e
 echo "==> Cleaning old Windows build artifacts..."
 rm -rf dist/win-x64 PkgMergeGui-win-x64.zip
 
+VERSION_ARG=()
+[ -n "${PKGMERGE_VERSION:-}" ] && VERSION_ARG=(-p:Version="$PKGMERGE_VERSION")
+
 echo "==> Publishing PkgMergeGui (Windows x64 Single-File)..."
 dotnet publish PkgMergeGui/PkgMergeGui.csproj \
   -c Release \
@@ -11,6 +14,7 @@ dotnet publish PkgMergeGui/PkgMergeGui.csproj \
   --self-contained true \
   -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=true \
+  "${VERSION_ARG[@]}" \
   -nr:false \
   -o dist/win-x64
 

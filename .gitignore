@@ -3,6 +3,10 @@
 **/obj/
 PkgMerge-GUI-src/dist/
 
+# CI release artifacts
+PkgMergeGui-*.zip
+checksums.txt
+
 # Local packages / scratch
 *.pkg
 PkgMerge-bin/

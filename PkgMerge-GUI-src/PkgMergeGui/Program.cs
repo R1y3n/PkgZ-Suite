@@ -7,8 +7,20 @@ namespace PkgMergeGui;
 
 static class Program
 {
-    public const string Version = "1.0.0";                 // bumped by the release workflow; read by Updater too
+    // Stamped at publish time (see devbuild scripts / release workflow). Falls back to the assembly default.
+    public static readonly string Version = ReadVersion();
     public const string UpdateOwnerRepo = "R1y3n/PkgZ-Suite";   // hardcoded update/version source repository
+
+    static string ReadVersion()
+    {
+        var asm = typeof(Program).Assembly;
+        var info = asm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false);
+        var v = (info.Length > 0 ? ((System.Reflection.AssemblyInformationalVersionAttribute)info[0]).InformationalVersion : null)
+            ?? asm.GetName().Version?.ToString(3)
+            ?? "1.0.0";
+        int plus = v.IndexOf('+');            // drop any source-revision suffix ("1.0.7+abc123")
+        return plus >= 0 ? v[..plus] : v;
+    }
 
     static async Task<int> Main(string[] args)
     {

@@ -4,6 +4,9 @@ set -e
 echo "==> Cleaning old build artifacts..."
 rm -rf dist PkgMergeGui-linux-x64.zip
 
+VERSION_ARG=()
+[ -n "${PKGMERGE_VERSION:-}" ] && VERSION_ARG=(-p:Version="$PKGMERGE_VERSION")
+
 echo "==> Publishing PkgMergeGui (Linux x64 Single-File)..."
 dotnet publish PkgMergeGui/PkgMergeGui.csproj \
   -c Release \
@@ -11,6 +14,7 @@ dotnet publish PkgMergeGui/PkgMergeGui.csproj \
   --self-contained true \
   -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=true \
+  "${VERSION_ARG[@]}" \
   -nr:false \
   -o dist/linux-x64
 
