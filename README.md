@@ -7,7 +7,8 @@
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-512BD4?style=flat-square&labelColor=0B1020">
   <img alt="platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0EA5E9?style=flat-square&labelColor=0B1020">
   <img alt="license" src="https://img.shields.io/badge/license-AGPL--3.0-22C55E?style=flat-square&labelColor=0B1020">
-  <img alt="visibility" src="https://img.shields.io/badge/repository-private-EF4444?style=flat-square&labelColor=0B1020">
+<!--  <img alt="visibility" src="https://img.shields.io/badge/repository-private-EF4444?style=flat-square&labelColor=0B1020">-->
+<img alt="visibility" src="https://shields.io">
 </p>
 
 <p align="center">
