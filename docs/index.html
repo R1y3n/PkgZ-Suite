@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FpkgZ — PS4 package merger</title>
+  <meta name="description" content="Merge a PS4 base game and its update into a single installable package. Streamed, signed, and written in one pass.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="nav wrap">
+      <a class="brand" href="#top" aria-label="FpkgZ home">
+        <img src="assets/logo.png" alt="FpkgZ">
+        <span class="brand-tag">PS4 TOOLS</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="#how">How it works</a>
+      </nav>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
+        <span id="themeIcon">☾</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="pulse"></span> One-file PS4 packages</div>
+        <h1>Two pkgs in.<br><span>One pkg out.</span></h1>
+        <p class="lead">
+          Combine a PS4 base game and its update into a single installable package.
+          Streamed, signed, and written in one pass — no extracted tree, no duplicate copies.
+        </p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/R1y3n/PkgZ-Suite/releases/latest/download/PkgMergeGui-win-x64.zip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg>
+            Download for Windows
+          </a>
+          <a class="btn ghost" href="https://github.com/R1y3n/PkgZ-Suite/releases/latest/download/PkgMergeGui-linux-x64.zip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg>
+            Linux
+          </a>
+        </div>
+        <div class="meta">
+          <span>Windows &amp; Linux</span><i></i>
+          <span>No dependencies</span><i></i>
+          <span>AGPL-3.0</span>
+        </div>
+      </div>
+
+      <div class="hero-art" aria-label="FpkgZ app preview">
+        <div class="window">
+          <div class="window-bar">
+            <span class="dots"><i></i><i></i><i></i></span>
+            <img src="assets/logo.png" alt="">
+            <span class="win-title">FpkgZ</span>
+            <span class="win-badge">v1.0</span>
+          </div>
+          <div class="window-body">
+            <div class="file-row done">
+              <span class="file-icon">◉</span>
+              <span class="file-text"><b>Base package</b><small>Game_1.00.pkg · 42.6 GB</small></span>
+              <span class="check">✓</span>
+            </div>
+            <div class="file-row done">
+              <span class="file-icon">↻</span>
+              <span class="file-text"><b>Update package</b><small>Game_1.05.pkg · 3.1 GB</small></span>
+              <span class="check">✓</span>
+            </div>
+            <div class="progress-card">
+              <div class="progress-top"><span>Merging packages…</span><b>72%</b></div>
+              <div class="track"><div class="fill"></div></div>
+              <div class="progress-sub">Streaming update blocks · 18.4 GB written</div>
+            </div>
+            <div class="stat-row">
+              <span><b>~0 GB</b> extra space</span>
+              <span><b>1 pass</b> write</span>
+            </div>
+          </div>
+        </div>
+        <div class="float-chip chip-a">No extraction</div>
+        <div class="float-chip chip-b">Self-contained</div>
+      </div>
+    </section>
+
+    <section class="strip wrap" aria-label="Highlights">
+      <div><b>Stream-first</b><span>Base + update read directly</span></div>
+      <div><b>Signed output</b><span>Valid installable package</span></div>
+      <div><b>Auto updates</b><span>Always the working build</span></div>
+    </section>
+
+    <section class="section wrap" id="features">
+      <div class="section-head">
+        <span class="kicker">Why FpkgZ</span>
+        <h2>Small tool. Serious work.</h2>
+        <p>Everything runs locally on your PC. Nothing is uploaded.</p>
+      </div>
+      <div class="cards">
+        <article class="card">
+          <span class="card-icon">⚡</span>
+          <h3>Near-zero overhead</h3>
+          <p>Files are memory-mapped and streamed straight into the output. No staging folder, no full extraction, no second copy.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon">🧩</span>
+          <h3>One clean package</h3>
+          <p>The update overlays the base, unchanged files are transplanted, and a fresh signed package is built in one pass.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon">🛡</span>
+          <h3>Verified releases</h3>
+          <p>Every download is built in GitHub Actions and published with SHA-256 checksums. The app checks them before updating.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap" id="roadmap">
+      <div class="section-head">
+        <span class="kicker">Roadmap</span>
+        <h2>Built in steps.</h2>
+      </div>
+      <div class="roadmap">
+        <div class="step done"><span class="num">01</span><div><b>Fast FPKG merger</b><p>Stream-merge a base + update into one valid package.</p></div><span class="status">DONE</span></div>
+        <div class="step next"><span class="num">02</span><div><b>Cold-archive compression</b><p>Stronger compression for long-term storage.</p></div><span class="status">NEXT</span></div>
+        <div class="step"><span class="num">03</span><div><b>Fast sender &amp; installer</b><p>Send and install straight to the device and PS4.</p></div><span class="status">PLANNED</span></div>
+        <div class="step locked"><span class="num">04</span><div><b>Confidential</b><p>██████████████████████████</p></div><span class="status">LOCKED</span></div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="how">
+      <div class="section-head">
+        <span class="kicker">How it works</span>
+        <h2>Four steps, start to finish.</h2>
+      </div>
+      <div class="flow">
+        <div><span>01</span><b>Pick the base</b><p>The original game package.</p></div>
+        <div><span>02</span><b>Pick the update</b><p>The matching update package.</p></div>
+        <div><span>03</span><b>Choose output</b><p>Any folder with enough space.</p></div>
+        <div><span>04</span><b>Watch it merge</b><p>Live progress, then you're done.</p></div>
+      </div>
+    </section>
+
+    <section class="cta wrap">
+      <div>
+        <span class="kicker">Ready when you are</span>
+        <h2>Grab the build and start merging.</h2>
+        <p>Unzip, run, and pick your files. No install, no runtime, no fuss.</p>
+      </div>
+      <div class="cta-actions">
+        <a class="btn primary" href="https://github.com/R1y3n/PkgZ-Suite/releases/latest">View latest release</a>
+        <a class="btn ghost" href="https://github.com/R1y3n/PkgZ-Suite">Source</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <img src="assets/logo.png" alt="FpkgZ">
+      <p>Made by R1y3n · <a href="https://github.com/R1y3n/PkgZ-Suite/blob/main/LICENSE">AGPL-3.0</a> · © <span id="year">2026</span></p>
+    </div>
+  </footer>
+</body>
+</html>
