@@ -18,6 +18,11 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Generate SHA-256 checksums
+        run: |
+          sha256sum PkgMergeGui-linux-x64.zip PkgMergeGui-win-x64.zip > checksums.txt
+          cat checksums.txt
+
       - name: Create Auto-Incremented GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -33,6 +38,7 @@ jobs:
           FILES=""
           [ -f "PkgMergeGui-linux-x64.zip" ] && FILES="$FILES PkgMergeGui-linux-x64.zip"
           [ -f "PkgMergeGui-win-x64.zip" ] && FILES="$FILES PkgMergeGui-win-x64.zip"
+          [ -f "checksums.txt" ] && FILES="$FILES checksums.txt"
 
           echo "Creating Release $TAG..."
 
