@@ -166,4 +166,3 @@ pre.log{
 .modal-backdrop{position:fixed; inset:0; background:rgba(10,12,20,.45); display:flex; align-items:center; justify-content:center; z-index:40; padding:20px}
 .modal{background:var(--bg-elev); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); width:100%; max-width:560px; padding:20px; max-height:80vh; display:flex; flex-direction:column}
 .hidden{display:none !important}
-footer.foot{text-align:center; color:var(--text-faint); font-size:11.5px; padding:6px 0 18px}

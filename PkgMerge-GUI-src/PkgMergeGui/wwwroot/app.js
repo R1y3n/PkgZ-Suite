@@ -2,7 +2,6 @@
 'use strict';
 
 const App = document.getElementById('app');
-const Foot = document.getElementById('foot');
 const Toast = document.getElementById('toast');
 
 const api = {
@@ -77,8 +76,6 @@ async function cycleTheme() {
 async function init() {
   S.settings = await api.get('/api/state');
   applyTheme(S.settings.theme);
-  const ver = await api.get('/api/version').catch(() => ({ version: '' }));
-  Foot.textContent = 'PkgMerge ' + (ver.version || '') + ' - runs entirely on this PC; nothing is uploaded except a tiny anonymous usage ping (Settings > Privacy)';
   document.getElementById('btnTheme').onclick = cycleTheme;
   document.getElementById('btnSettings').onclick = () => { S.screen = S.screen === 'settings' ? (S.job ? 'progress' : (S.preflight ? 'preflight' : 'pick')) : 'settings'; render(); };
 
