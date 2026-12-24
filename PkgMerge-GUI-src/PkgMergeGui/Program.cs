@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 using PkgMergeGui.Http;
+using PkgMergeGui.LightGui;
 using PkgMergeGui.Services;
+using PkgMergeGui.Tui;
 
 namespace PkgMergeGui;
 
@@ -24,11 +26,37 @@ static class Program
 
     static async Task<int> Main(string[] args)
     {
-        // A tiny escape hatch for the maintainer/CI: running with "selftest" exercises the server without opening
-        // a browser window, so the GUI can be smoke-tested headlessly (see tests/gui-selftest.md in the source zip).
+        // Native GUI is the default: same flow as the old page, but no browser process. The TUI remains as an
+        // explicit --tui fallback, and --web still opens the page UI for anyone who wants it.
         bool selftest = args.Contains("--selftest");
-
+        bool wantWeb = args.Contains("--web") || args.Contains("--gui");
+        bool wantTui = args.Contains("--tui");
+        if (!selftest && wantTui && OperatingSystem.IsWindows()) TuiConsole.AllocConsole();
         var settings = AppSettings.Load();
+
+        if (!selftest && wantTui)
+        {
+            if (!TuiConsole.HasConsole)
+            {
+                Console.Error.WriteLine("TUI mode needs a real terminal. Run without --tui for the native GUI.");
+                return 2;
+            }
+            var tui = new TuiApp(settings, Version);
+            int code = tui.Run();
+            if (!tui.RestartInWebMode) return code;
+            wantWeb = true;   // [W] inside the TUI: close the console UI and continue into browser mode
+        }
+
+        if (!selftest && !wantWeb)
+        {
+            // TUI already handled its own lifecycle above; anything else gets the small native window.
+            return LightGuiApp.Run(settings, Version);
+        }
+
+        if (wantWeb && OperatingSystem.IsWindows()) TuiConsole.HideWindow();
+
+        bool headless = selftest;
+
         var server = new GuiHttpServer(preferredPort: 47801);
         var cts = new CancellationTokenSource();
 
@@ -40,7 +68,7 @@ static class Program
         _ = Task.Run(() => Telemetry.Send(settings, "app_launched", Telemetry.Json(new AppLaunchedTelemetry(Version))));
         _ = Task.Run(() => Updater.RunBackgroundLoop(settings, cts.Token));
 
-        if (!selftest)
+        if (!headless)
         {
             WindowHost.Open(url);
             _ = Task.Run(() => IdleWatchdog(cts));
@@ -123,8 +151,9 @@ static class Program
             var basePkg = d.GetProperty("basePkg").GetString()!;
             var updatePkg = d.GetProperty("updatePkg").GetString()!;
             var outDir = d.GetProperty("outDir").GetString()!;
+            bool pkgz = d.TryGetProperty("format", out var f) && f.GetString() == "pkgz";
             settings.LastBasePath = basePkg; settings.LastUpdatePath = updatePkg; settings.LastOutputDir = outDir; settings.Save();
-            var result = Preflight.Run(basePkg, updatePkg, outDir);
+            var result = Preflight.Run(basePkg, updatePkg, outDir, pkgz);
             res.SendJson(result);
         });
 
@@ -136,7 +165,8 @@ static class Program
             var outDir = d.GetProperty("outDir").GetString()!;
             bool recompress = !d.TryGetProperty("recompress", out var rc) || rc.GetBoolean();
             bool verify = false;   // post-merge self-check is disabled (it added a long delay after the package was already written)
-            bool ok = MergeJob.Instance.Start(settings, basePkg, updatePkg, outDir, recompress, verify);
+            bool pkgz = d.TryGetProperty("format", out var fmt) && fmt.GetString() == "pkgz";
+            bool ok = MergeJob.Instance.Start(settings, basePkg, updatePkg, outDir, recompress, verify, pkgz);
             //if (ok) _ = Task.Run(() => Telemetry.Send(settings, "merge_started",new{"bp:",basePkg,"up:",updatePkg,"od:",outDir}));
 		if (ok) _ = Task.Run(() => Telemetry.Send(settings, "merge_started", Telemetry.Json(new MergeStartedTelemetry(basePkg, updatePkg, outDir)), important: true));
 		

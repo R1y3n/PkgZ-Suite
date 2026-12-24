@@ -19,7 +19,7 @@ public static class Preflight
     // live measurement of the user's own machine within a few seconds, which is far more accurate.
     const double AssumedBytesPerSecond = 60.0 * 1024 * 1024;
 
-    public static PreflightResult Run(string basePkg, string updatePkg, string outDir)
+    public static PreflightResult Run(string basePkg, string updatePkg, string outDir, bool pkgz = false)
     {
         var baseInfo = PkgInspector.Inspect(basePkg);
         var updInfo = PkgInspector.Inspect(updatePkg);
@@ -37,10 +37,12 @@ public static class Preflight
         try { Directory.CreateDirectory(outDir); } catch (Exception ex) { return Fail("Can't use that output folder: " + ex.Message, baseInfo, updInfo); }
 
         var stdout = new System.Text.StringBuilder(); var stderrTail = new System.Text.StringBuilder();
-        var run = Task.Run(() => Tooling.Run("--dry-run --progress --recompress " + Q(basePkg) + " " + Q(updatePkg) + " " + Q(outDir),
+        var run = Task.Run(() => Tooling.Run("--dry-run --progress " + (pkgz ? "--pkgz " : "") + Q(basePkg) + " " + Q(updatePkg) + " " + Q(outDir),
             line => stdout.AppendLine(line), line => stderrTail.AppendLine(line)));
-        if (!run.Wait(TimeSpan.FromSeconds(30)))
-            return Fail("Checking the files took too long and was cancelled. Try again, or pick a faster drive for the output.", baseInfo, updInfo);
+        // The dry run only reads package structure (no data is processed), so it normally finishes in about a second. The
+        // limit exists purely as a safety net against a hung process and says nothing about drive speed.
+        if (!run.Wait(TimeSpan.FromMinutes(10)))
+            return Fail("Reading the package structure did not finish within 10 minutes, so the check was stopped. The files may be on a disconnected or unresponsive drive.", baseInfo, updInfo);
         var exitCode = run.Result;
 
         JsonElement? plan = null;
@@ -64,7 +66,8 @@ public static class Preflight
         // Independent, second opinion on free space: a dry run creates the output folder but the real run might land
         // on a different volume if the user changes the folder afterwards, so re-check right here too.
         long guiFree = -1; bool guiSpaceOk = true;
-        try { guiFree = new DriveInfo(Path.GetFullPath(outDir)).AvailableFreeSpace; guiSpaceOk = guiFree >= outputBytes + outputBytes / 50 + (64L << 20); } catch { }
+        long peakNeed = pkgz ? (long)(outputBytes / 0.56) + outputBytes : outputBytes;
+        try { guiFree = new DriveInfo(Path.GetFullPath(outDir)).AvailableFreeSpace; guiSpaceOk = guiFree >= peakNeed + peakNeed / 50 + (64L << 20); } catch { }
         bool spaceOk = cliSpaceOk && (guiFree < 0 || guiSpaceOk);
         long free = guiFree >= 0 ? guiFree : cliFree;
 

@@ -82,6 +82,15 @@ namespace LibOrbisPkg.PFS
     readonly int[] srcBlock;
     readonly bool[] recompress;
     readonly SparseBlockStream meta;
+    // Pass A already deflated every recompressed block; keep the results (bounded) so pass B does not deflate them again.
+    byte[][] zcache;
+    long zcacheBudget = 1L << 30;
+    void CacheZ(long i, byte[] z)
+    {
+      if (z.Length >= BS) return;
+      if (System.Threading.Interlocked.Add(ref zcacheBudget, -z.Length) < 0) { System.Threading.Interlocked.Add(ref zcacheBudget, z.Length); return; }
+      zcache[i] = z;
+    }
     public readonly long TotalSize;
     public readonly long LogicalSize;
 
@@ -122,6 +131,7 @@ namespace LibOrbisPkg.PFS
       if (Environment.GetEnvironmentVariable("PKGMERGE_DEBUG") != null) Console.Error.WriteLine("[pfsc] blocks to recompress: " + todo.Count + " of " + blocksTotal);
       if (todo.Count > 0)
       {
+        zcache = new byte[blocksTotal][];
         Parallel.ForEach(todo, new ParallelOptions { MaxDegreeOfParallelism = PfsBuilder.Threads },
           () => new byte[BS],
           (i, st, buf) =>
@@ -129,6 +139,7 @@ namespace LibOrbisPkg.PFS
             srcFile[i].Reader.ReadBlockLogical(srcBlock[i], buf);
             var z = ZlibEngine.Compress(buf, 0, BS);
             sizes[i] = z.Length < BS ? z.Length : BS;
+            CacheZ(i, z);
             return buf;
           },
           buf => { });
@@ -137,6 +148,68 @@ namespace LibOrbisPkg.PFS
       for (long i = 0; i < blocksTotal; i++) total += sizes[i];
       TotalSize = total;
       ProgressState.PfscTotal = total;
+    }
+
+    /// <summary>
+    /// Memory-mapped output: every block's destination offset is known up front (prefix sum of sizes), so all cores
+    /// decrypt/copy/deflate their blocks straight into the output mapping. No temporary blocks, no sequential copy.
+    /// Source sectors are XTS-decrypted directly into the destination.
+    /// </summary>
+    unsafe bool WriteDirect(Stream s, long start)
+    {
+      System.IO.MemoryMappedFiles.MemoryMappedViewStream view;
+      long posOff, avail;
+      if (!MappedStreamAccess.TryGetView(s, out view, out posOff, out avail)) return false;
+      long dataLen = TotalSize - headerSize;
+      if (avail < dataLen) return false;
+      var offs = new long[blocksTotal + 1];
+      for (long i = 0; i < blocksTotal; i++) offs[i + 1] = offs[i] + sizes[i];
+      var h = view.SafeMemoryMappedViewHandle;
+      byte* basePtr = null;
+      h.AcquirePointer(ref basePtr);
+      try
+      {
+        nint root = (nint)(basePtr + posOff);
+        const int RANGE = 16;
+        long ranges = (blocksTotal + RANGE - 1) / RANGE;
+        Parallel.For(0L, ranges, new ParallelOptions { MaxDegreeOfParallelism = PfsBuilder.Threads },
+          () => new byte[BS],
+          (rg, st, scratch) =>
+          {
+            long end = Math.Min(blocksTotal, (rg + 1) * RANGE), bytes = 0;
+            for (long i = rg * RANGE; i < end; i++)
+            {
+              var dst = new Span<byte>((byte*)root + offs[i], sizes[i]);
+              bytes += sizes[i];
+              if (srcFile[i] != null)
+              {
+                var r = srcFile[i].Reader; int idx = srcBlock[i];
+                if (r.IsZeroSector(idx)) dst.Clear();
+                else if (recompress[i])
+                {
+                  byte[] z = zcache != null ? zcache[i] : null;
+                  if (z == null) { r.ReadBlockLogical(idx, scratch); z = ZlibEngine.Compress(scratch, 0, BS); }
+                  if (z.Length < BS) z.CopyTo(dst);
+                  else { r.ReadBlockLogical(idx, scratch); scratch.AsSpan(0, BS).CopyTo(dst); z = null; }
+                  if (dst.Length != sizes[i]) throw new InvalidOperationException("recompressed block size changed between passes (non-deterministic deflate?)");
+                  if (z != null && z.Length != sizes[i]) throw new InvalidOperationException("recompressed block size changed between passes (non-deterministic deflate?)");
+                }
+                else r.ReadSectorRaw(idx, dst);
+              }
+              else
+              {
+                byte[] blk;
+                if (meta.Blocks.TryGetValue(i, out blk)) blk.AsSpan(0, BS).CopyTo(dst); else dst.Clear();
+              }
+            }
+            System.Threading.Interlocked.Add(ref ProgressState.PfscWritten, bytes);
+            return scratch;
+          },
+          _ => { });
+      }
+      finally { h.ReleasePointer(); }
+      s.Position = start + TotalSize;
+      return true;
     }
 
     public void Write(Stream s)
@@ -156,7 +229,9 @@ namespace LibOrbisPkg.PFS
       s.WriteLE(off);
       s.Position = start + headerSize;
 
-      // Source sectors are read (and thus XTS-decrypted) on all cores, one batch ahead of the sequential write.
+      if (WriteDirect(s, start)) return;
+
+      // Fallback (non-memory-mapped output): source sectors are read on all cores, one batch ahead of the sequential write.
       const int BATCH = 256;
       var zeros = new byte[BS];
       var opts = new ParallelOptions { MaxDegreeOfParallelism = PfsBuilder.Threads };
@@ -174,7 +249,7 @@ namespace LibOrbisPkg.PFS
             else if (recompress[i])
             {
               var raw = new byte[BS]; r.ReadBlockLogical(idx, raw);
-              var z = ZlibEngine.Compress(raw, 0, BS);
+              var z = zcache != null && zcache[i] != null ? zcache[i] : ZlibEngine.Compress(raw, 0, BS);
               res[j] = z.Length < BS ? z : raw;
               if (res[j].Length != sizes[i]) throw new InvalidOperationException("recompressed block size changed between passes (non-deterministic deflate?)");
             }

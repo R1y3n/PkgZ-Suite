@@ -9,7 +9,10 @@ checksums.txt
 
 # Local packages / scratch
 *.pkg
+*.pkgz
+*.pkgz.partial
 PkgMerge-bin/
+tools/PkgzLab/
 PLAN.md
 v2/
 v4/
@@ -18,3 +21,4 @@ note.txt
 
 # OS / editor noise
 .DS_Store
+STEP2_RESEARCH.md

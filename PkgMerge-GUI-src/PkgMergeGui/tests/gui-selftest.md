@@ -1,7 +1,8 @@
 # Smoke-testing the GUI without a window
 
 `dotnet PkgMergeGui.dll --selftest` starts the HTTP server (default port 47801, or the next free one) and skips
-opening a browser window and the idle-close watchdog, so it keeps running in a terminal/CI job. Useful routes:
+opening a browser window and the idle-close watchdog, so it keeps running in a terminal/CI job. Normal launches use the
+small native GUI; `--tui` uses the terminal fallback and `--web` forces the page UI. Useful routes:
 
     curl http://127.0.0.1:47801/api/version
     curl http://127.0.0.1:47801/api/state

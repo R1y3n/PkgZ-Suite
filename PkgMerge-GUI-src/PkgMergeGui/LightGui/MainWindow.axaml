@@ -1,0 +1,523 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:PkgMergeGui.ViewModel;assembly=PkgMergeGui"
+        xmlns:ui="clr-namespace:PkgMergeGui.LightGui;assembly=PkgMergeGui"
+        mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="760"
+        x:Class="PkgMergeGui.LightGui.MainWindow"
+        Title="PKGZ Merge"
+        WindowState="Maximized"
+        Width="1180" Height="760" MinWidth="900" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Face}"
+        Foreground="{DynamicResource Ink}"
+        FontFamily="Tahoma, Verdana, Segoe UI, Noto Sans, DejaVu Sans, sans-serif"
+        FontSize="13">
+
+    <!--
+      Design notes
+      Look:    early-90s desktop. Real bevels (hard 1px light and dark edges), square corners, one ink-blue accent.
+               Light = warm putty grey. Dark = warm charcoal with cream text (not black and not neon), same bevels.
+      Layout:  two columns, no scrolling: files + output type on the left, merge + progress + details on the right.
+               Settings is an overlay card, details live inside the right card, so nothing ever pushes content off screen.
+               "Compact view" tightens spacing and hides the optional help lines; it also switches on by itself on short windows.
+      Colour:  green / amber / red only for status, and always with a word next to them.
+    -->
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+
+                <!-- ===================== LIGHT ===================== -->
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="Face" Color="#D6D2C4" />
+                    <SolidColorBrush x:Key="FaceMid" Color="#E4E1D5" />
+                    <SolidColorBrush x:Key="Field" Color="#FDFCF7" />
+                    <SolidColorBrush x:Key="Ink" Color="#1C1B18" />
+                    <SolidColorBrush x:Key="InkMuted" Color="#55524A" />
+                    <SolidColorBrush x:Key="InkDisabled" Color="#6F6B5E" />
+                    <SolidColorBrush x:Key="Navy" Color="#1E3A6E" />
+                    <SolidColorBrush x:Key="NavyHover" Color="#2D4F8F" />
+                    <SolidColorBrush x:Key="NavyDown" Color="#142849" />
+                    <SolidColorBrush x:Key="NavyStripe" Color="#4C6FB3" />
+                    <SolidColorBrush x:Key="OnNavy" Color="#F6F2E4" />
+                    <SolidColorBrush x:Key="Banner" Color="#1E3A6E" />
+                    <SolidColorBrush x:Key="BannerSub" Color="#C9D3EA" />
+                    <SolidColorBrush x:Key="Danger" Color="#A3231B" />
+                    <SolidColorBrush x:Key="DangerHover" Color="#B83A31" />
+                    <SolidColorBrush x:Key="DangerBar" Color="#C62B20" />
+                    <SolidColorBrush x:Key="DangerText" Color="#A3231B" />
+                    <SolidColorBrush x:Key="Ok" Color="#176030" />
+                    <SolidColorBrush x:Key="OkStripe" Color="#7BD99A" />
+                    <SolidColorBrush x:Key="DisabledPrimaryBg" Color="#A9A595" />
+                    <SolidColorBrush x:Key="DisabledPrimaryInk" Color="#45423A" />
+                    <SolidColorBrush x:Key="Scrim" Color="#99000000" />
+                    <BoxShadows x:Key="Raised">inset 1 1 0 0 #FBFAF4, inset -1 -1 0 0 #3E3C35, inset 2 2 0 0 #EFECE2, inset -2 -2 0 0 #8C887A</BoxShadows>
+                    <BoxShadows x:Key="Pressed">inset 1 1 0 0 #3E3C35, inset -1 -1 0 0 #FBFAF4, inset 2 2 0 0 #8C887A</BoxShadows>
+                    <BoxShadows x:Key="Sunken">inset 1 1 0 0 #8C887A, inset -1 -1 0 0 #FBFAF4, inset 2 2 0 0 #3E3C35</BoxShadows>
+                    <BoxShadows x:Key="Groove">inset 1 1 0 0 #8C887A, inset -1 -1 0 0 #FBFAF4, inset 2 2 0 0 #FBFAF4, inset -2 -2 0 0 #8C887A</BoxShadows>
+                    <BoxShadows x:Key="NavyRaised">0 0 0 1 #1C1B18, inset 1 1 0 0 #7C98CC, inset -1 -1 0 0 #0B1830, inset 2 2 0 0 #2D4F8F, inset -2 -2 0 0 #142849</BoxShadows>
+                    <BoxShadows x:Key="NavyPressed">0 0 0 1 #1C1B18, inset 1 1 0 0 #0B1830, inset 2 2 0 0 #142849</BoxShadows>
+                    <BoxShadows x:Key="DangerRaised">0 0 0 1 #1C1B18, inset 1 1 0 0 #E08A82, inset -1 -1 0 0 #4D0F0B, inset 2 2 0 0 #B83A31, inset -2 -2 0 0 #7E1913</BoxShadows>
+                    <BoxShadows x:Key="FocusRing">0 0 0 2 #1E3A6E, inset 1 1 0 0 #FBFAF4, inset -1 -1 0 0 #3E3C35</BoxShadows>
+                    <BoxShadows x:Key="PrimaryFocus">0 0 0 3 #E0A100, inset 1 1 0 0 #7C98CC, inset -1 -1 0 0 #0B1830</BoxShadows>
+                    <BoxShadows x:Key="FieldFocus">0 0 0 2 #1E3A6E, inset 1 1 0 0 #8C887A, inset 2 2 0 0 #3E3C35</BoxShadows>
+                    <BoxShadows x:Key="StatusEdge">inset 0 1 0 0 #8C887A, inset 0 2 0 0 #FBFAF4</BoxShadows>
+                </ResourceDictionary>
+
+                <!-- ===================== DARK (warm charcoal, cream ink) ===================== -->
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="Face" Color="#35332D" />
+                    <SolidColorBrush x:Key="FaceMid" Color="#423F38" />
+                    <SolidColorBrush x:Key="Field" Color="#1B1A16" />
+                    <SolidColorBrush x:Key="Ink" Color="#ECE7D4" />
+                    <SolidColorBrush x:Key="InkMuted" Color="#B3AD99" />
+                    <SolidColorBrush x:Key="InkDisabled" Color="#8E8977" />
+                    <SolidColorBrush x:Key="Navy" Color="#3A62B0" />
+                    <SolidColorBrush x:Key="NavyHover" Color="#4B74C4" />
+                    <SolidColorBrush x:Key="NavyDown" Color="#2B4D91" />
+                    <SolidColorBrush x:Key="NavyStripe" Color="#5F89D8" />
+                    <SolidColorBrush x:Key="OnNavy" Color="#F6F2E4" />
+                    <SolidColorBrush x:Key="Banner" Color="#1B2D52" />
+                    <SolidColorBrush x:Key="BannerSub" Color="#B9C6E4" />
+                    <SolidColorBrush x:Key="Danger" Color="#B83A31" />
+                    <SolidColorBrush x:Key="DangerHover" Color="#CC4A40" />
+                    <SolidColorBrush x:Key="DangerBar" Color="#E5483C" />
+                    <SolidColorBrush x:Key="DangerText" Color="#FF8F85" />
+                    <SolidColorBrush x:Key="Ok" Color="#7BD99A" />
+                    <SolidColorBrush x:Key="OkStripe" Color="#B5E7A8" />
+                    <SolidColorBrush x:Key="DisabledPrimaryBg" Color="#4A483F" />
+                    <SolidColorBrush x:Key="DisabledPrimaryInk" Color="#A29C88" />
+                    <SolidColorBrush x:Key="Scrim" Color="#B3000000" />
+                    <BoxShadows x:Key="Raised">inset 1 1 0 0 #5C594E, inset -1 -1 0 0 #0C0B09, inset 2 2 0 0 #46443C, inset -2 -2 0 0 #1A1915</BoxShadows>
+                    <BoxShadows x:Key="Pressed">inset 1 1 0 0 #0C0B09, inset -1 -1 0 0 #5C594E, inset 2 2 0 0 #1A1915</BoxShadows>
+                    <BoxShadows x:Key="Sunken">inset 1 1 0 0 #0C0B09, inset -1 -1 0 0 #5C594E, inset 2 2 0 0 #000000</BoxShadows>
+                    <BoxShadows x:Key="Groove">inset 1 1 0 0 #1A1915, inset -1 -1 0 0 #5C594E, inset 2 2 0 0 #5C594E, inset -2 -2 0 0 #1A1915</BoxShadows>
+                    <BoxShadows x:Key="NavyRaised">0 0 0 1 #0C0B09, inset 1 1 0 0 #8CA9E0, inset -1 -1 0 0 #14264A, inset 2 2 0 0 #4B74C4, inset -2 -2 0 0 #2B4D91</BoxShadows>
+                    <BoxShadows x:Key="NavyPressed">0 0 0 1 #0C0B09, inset 1 1 0 0 #14264A, inset 2 2 0 0 #2B4D91</BoxShadows>
+                    <BoxShadows x:Key="DangerRaised">0 0 0 1 #0C0B09, inset 1 1 0 0 #E08A82, inset -1 -1 0 0 #4D0F0B, inset 2 2 0 0 #CC4A40, inset -2 -2 0 0 #7E1913</BoxShadows>
+                    <BoxShadows x:Key="FocusRing">0 0 0 2 #E0A100, inset 1 1 0 0 #5C594E, inset -1 -1 0 0 #0C0B09</BoxShadows>
+                    <BoxShadows x:Key="PrimaryFocus">0 0 0 3 #E0A100, inset 1 1 0 0 #8CA9E0, inset -1 -1 0 0 #14264A</BoxShadows>
+                    <BoxShadows x:Key="FieldFocus">0 0 0 2 #E0A100, inset 1 1 0 0 #0C0B09, inset 2 2 0 0 #000000</BoxShadows>
+                    <BoxShadows x:Key="StatusEdge">inset 0 1 0 0 #0C0B09, inset 0 2 0 0 #5C594E</BoxShadows>
+                </ResourceDictionary>
+
+            </ResourceDictionary.ThemeDictionaries>
+
+            <vm:BoolNegConverter x:Key="Not" />
+            <vm:TagConverter x:Key="Tag" />
+            <vm:KindConverter x:Key="Kind" />
+            <FontFamily x:Key="Mono">Lucida Console, Consolas, DejaVu Sans Mono, monospace</FontFamily>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Window.Styles>
+
+        <!-- ===== Buttons ===== -->
+        <Style Selector="Button.btn">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+            <Setter Property="Background" Value="{DynamicResource Face}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="16 6" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Margin" Value="2" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.btn /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource Face}" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Raised}" />
+            <Setter Property="CornerRadius" Value="0" />
+        </Style>
+        <Style Selector="Button.btn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource FaceMid}" />
+        </Style>
+        <Style Selector="Button.btn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource Face}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Pressed}" />
+            <Setter Property="RenderTransform" Value="translate(1px, 1px)" />
+        </Style>
+        <Style Selector="Button.btn:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}" />
+        </Style>
+        <Style Selector="Button.btn:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource InkDisabled}" />
+            <Setter Property="Background" Value="{DynamicResource Face}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Raised}" />
+        </Style>
+
+        <!-- The one main action. -->
+        <Style Selector="Button.primary">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="MinHeight" Value="46" />
+            <Setter Property="MinWidth" Value="180" />
+            <Setter Property="Padding" Value="24 8" />
+            <Setter Property="Margin" Value="3" />
+        </Style>
+        <Style Selector="Button.primary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource Navy}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnNavy}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource NavyRaised}" />
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource NavyHover}" />
+        </Style>
+        <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource NavyDown}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource NavyPressed}" />
+            <Setter Property="RenderTransform" Value="translate(1px, 1px)" />
+        </Style>
+        <Style Selector="Button.primary:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BoxShadow" Value="{DynamicResource PrimaryFocus}" />
+        </Style>
+        <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource DisabledPrimaryBg}" />
+            <Setter Property="Foreground" Value="{DynamicResource DisabledPrimaryInk}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Raised}" />
+        </Style>
+
+        <Style Selector="Button.danger">
+            <Setter Property="FontWeight" Value="Bold" />
+        </Style>
+        <Style Selector="Button.danger /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource Danger}" />
+            <Setter Property="Foreground" Value="#F6F2E4" />
+            <Setter Property="BoxShadow" Value="{DynamicResource DangerRaised}" />
+        </Style>
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource DangerHover}" />
+        </Style>
+
+        <!-- Buttons in the blue banner. -->
+        <Style Selector="Button.banner">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="14 4" />
+        </Style>
+        <Style Selector="Button.banner /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#F6F2E4" />
+            <Setter Property="BoxShadow" Value="inset 1 1 0 0 #7C98CC, inset -1 -1 0 0 #0B1830" />
+        </Style>
+        <Style Selector="Button.banner:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#2D4F8F" />
+        </Style>
+        <Style Selector="Button.banner:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#142849" />
+            <Setter Property="BoxShadow" Value="inset 1 1 0 0 #0B1830, inset -1 -1 0 0 #7C98CC" />
+        </Style>
+
+        <!-- ===== Text boxes (sunken fields) ===== -->
+        <Style Selector="TextBox.field">
+            <Setter Property="Background" Value="{DynamicResource Field}" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource Ink}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource Navy}" />
+            <Setter Property="SelectionForegroundBrush" Value="#F6F2E4" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="10 7" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="{StaticResource Mono}" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TextBox.field /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource Field}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Sunken}" />
+        </Style>
+        <Style Selector="TextBox.field:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource Field}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Sunken}" />
+        </Style>
+        <Style Selector="TextBox.field:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource Field}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource FieldFocus}" />
+        </Style>
+
+        <!-- ===== Containers ===== -->
+        <Style Selector="Border.card">
+            <Setter Property="Padding" Value="18 14 18 16" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Groove}" />
+        </Style>
+        <Style Selector="Border.sunken">
+            <Setter Property="Background" Value="{DynamicResource Field}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource Sunken}" />
+        </Style>
+        <Style Selector="Border.badge">
+            <Setter Property="Background" Value="{DynamicResource Navy}" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="BoxShadow" Value="inset 1 1 0 0 #7C98CC, inset -1 -1 0 0 #0B1830" />
+        </Style>
+        <Style Selector="StackPanel.rows"><Setter Property="Spacing" Value="14" /></Style>
+
+        <!-- ===== Text roles ===== -->
+        <Style Selector="TextBlock.stepTitle">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.label"><Setter Property="FontWeight" Value="Bold" /></Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource InkMuted}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <!-- ===== Output-type choices ===== -->
+        <Style Selector="RadioButton.choice">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+            <Setter Property="Padding" Value="10 8" />
+            <Setter Property="Margin" Value="0 0 0 4" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="RadioButton.choice:pointerover"><Setter Property="Background" Value="{DynamicResource FaceMid}" /></Style>
+        <Style Selector="RadioButton.choice:checked"><Setter Property="Background" Value="{DynamicResource Field}" /></Style>
+        <Style Selector="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Ink}" /></Style>
+
+    </Window.Styles>
+
+    <Grid>
+        <DockPanel>
+
+            <!-- ================= BANNER ================= -->
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Banner}" Padding="16 8"
+                    BoxShadow="inset 0 -2 0 0 #0B1830">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Image Classes="logo" Grid.Column="0" Source="avares://PkgMergeGui/wwwroot/logo.png" Width="44" Height="44"
+                           Stretch="Uniform" Margin="0 0 14 0" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="PKGZ Merge" FontSize="22" FontWeight="Bold" Foreground="#F6F2E4" />
+                        <TextBlock Classes="opt" Text="Combine a PS4 game and its update into one file you can install."
+                                   Foreground="{DynamicResource BannerSub}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Content="{Binding ThemeLabel}" Classes="btn banner" Command="{Binding ToggleThemeCommand}"
+                                ToolTip.Tip="Switch between the light and dark look"
+                                AutomationProperties.Name="Switch between light and dark mode" />
+                        <Button Content="Settings" Classes="btn banner" Command="{Binding ToggleSettingsCommand}"
+                                AutomationProperties.Name="Open settings" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- ================= MAIN AREA: two columns, never scrolls ================= -->
+            <Grid Margin="12" ColumnDefinitions="5*,6*">
+
+                <!-- LEFT: steps 1 and 2 -->
+                <StackPanel Grid.Column="0" Classes="rows" Margin="0 0 6 0">
+
+                    <Border Classes="card">
+                        <StackPanel Classes="rows">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border Classes="badge"><TextBlock Text="1" Foreground="#F6F2E4" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="Choose your files" Classes="stepTitle" />
+                            </StackPanel>
+
+                            <!-- Game -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="Game file" Classes="label" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <Border Width="10" Height="10" VerticalAlignment="Center" Background="{Binding BaseTagText, Converter={StaticResource Tag}, ConverterParameter=brush}" />
+                                        <TextBlock Text="{Binding BaseTagText, Converter={StaticResource Tag}}" Foreground="{Binding BaseTagText, Converter={StaticResource Tag}, ConverterParameter=brush}" FontWeight="Bold" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Name="BaseBox" Classes="field" Text="{Binding BasePath, Mode=TwoWay}"
+                                             Watermark="Click Browse, or drop the game file here"
+                                             DragDrop.AllowDrop="True" ToolTip.Tip="{Binding BasePath}"
+                                             AutomationProperties.Name="Game file location" />
+                                    <Button Grid.Column="1" Content="Browse…" Classes="btn" Margin="8 0 0 0" MinWidth="96"
+                                            Command="{Binding BrowseBaseCommand}" ToolTip.Tip="Choose the game file (Ctrl+O)"
+                                            AutomationProperties.Name="Browse for the game file" />
+                                </Grid>
+                                <TextBlock Classes="hint opt" Text="The original game, a .pkg file." />
+                            </StackPanel>
+
+                            <!-- Update -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="Update file" Classes="label" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <Border Width="10" Height="10" VerticalAlignment="Center" Background="{Binding UpdateTagText, Converter={StaticResource Tag}, ConverterParameter=brush}" />
+                                        <TextBlock Text="{Binding UpdateTagText, Converter={StaticResource Tag}}" Foreground="{Binding UpdateTagText, Converter={StaticResource Tag}, ConverterParameter=brush}" FontWeight="Bold" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Name="UpdateBox" Classes="field" Text="{Binding UpdatePath, Mode=TwoWay}"
+                                             Watermark="Click Browse, or drop the update file here"
+                                             DragDrop.AllowDrop="True" ToolTip.Tip="{Binding UpdatePath}"
+                                             AutomationProperties.Name="Update file location" />
+                                    <Button Grid.Column="1" Content="Browse…" Classes="btn" Margin="8 0 0 0" MinWidth="96"
+                                            Command="{Binding BrowseUpdateCommand}"
+                                            AutomationProperties.Name="Browse for the update file" />
+                                </Grid>
+                                <TextBlock Classes="hint opt" Text="The patch that brings the game up to date, also a .pkg file." />
+                            </StackPanel>
+
+                            <!-- Output -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="Save the new file in" Classes="label" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <Border Width="10" Height="10" VerticalAlignment="Center" Background="{Binding OutputTagText, Converter={StaticResource Tag}, ConverterParameter=brush}" />
+                                        <TextBlock Text="{Binding OutputTagText, Converter={StaticResource Tag}}" Foreground="{Binding OutputTagText, Converter={StaticResource Tag}, ConverterParameter=brush}" FontWeight="Bold" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBox Grid.Column="0" Name="OutputBox" Classes="field" Text="{Binding OutputDir, Mode=TwoWay}"
+                                             Watermark="Click Browse, or drop a folder here"
+                                             DragDrop.AllowDrop="True" ToolTip.Tip="{Binding OutputDir}"
+                                             AutomationProperties.Name="Save folder location" />
+                                    <Button Grid.Column="1" Content="Browse…" Classes="btn" Margin="8 0 0 0" MinWidth="96"
+                                            Command="{Binding BrowseOutputCommand}"
+                                            AutomationProperties.Name="Browse for the save folder" />
+                                </Grid>
+                                <TextBlock Classes="hint opt" Text="Pick a drive with plenty of free space. “Check files first” tells you how much is needed." />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="card">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border Classes="badge"><TextBlock Text="2" Foreground="#F6F2E4" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                <TextBlock Text="Choose the type of file to make" Classes="stepTitle" />
+                            </StackPanel>
+                            <StackPanel>
+                                <RadioButton Classes="choice" GroupName="format" IsChecked="{Binding IsPlainPkg, Mode=TwoWay}"
+                                             AutomationProperties.Name="Standard .pkg">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Standard .pkg (recommended)" FontWeight="Bold" />
+                                        <TextBlock Classes="hint" Text="Works on any PS4 setup. Larger file." />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton Classes="choice" GroupName="format" IsChecked="{Binding IsPkgz, Mode=TwoWay}"
+                                             AutomationProperties.Name="Compressed .pkgz">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Compressed .pkgz" FontWeight="Bold" />
+                                        <TextBlock Classes="hint" Text="Smaller file, but the console needs a .pkgz reader installed to use it." />
+                                    </StackPanel>
+                                </RadioButton>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- RIGHT: step 3 fills the column height -->
+                <Border Grid.Column="1" Classes="card" Margin="6 0 0 0">
+                    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="0 0 0 10">
+                            <Border Classes="badge"><TextBlock Text="3" Foreground="#F6F2E4" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                            <TextBlock Text="Merge" Classes="stepTitle" />
+                        </StackPanel>
+
+                        <!-- Actions: only what makes sense right now is shown. -->
+                        <WrapPanel Grid.Row="1">
+                            <Button Content="{Binding StartLabel}" Classes="btn primary"
+                                    Command="{Binding StartMergeCommand}"
+                                    IsVisible="{Binding MergeRunning, Converter={StaticResource Not}}"
+                                    ToolTip.Tip="Start merging (Ctrl+Enter)"
+                                    AutomationProperties.Name="Start merge" />
+                            <Button Content="Check files first" Classes="btn"
+                                    Command="{Binding CheckFilesCommand}" IsEnabled="{Binding CheckEnabled}"
+                                    IsVisible="{Binding MergeRunning, Converter={StaticResource Not}}"
+                                    ToolTip.Tip="Shows the size, free space and time needed, without writing anything" />
+                            <Button Content="Open folder" Classes="btn" Command="{Binding OpenFolderCommand}"
+                                    IsVisible="{Binding MergeDone}" />
+                            <Button Content="Stop" Classes="btn" Command="{Binding StopCommand}"
+                                    IsVisible="{Binding ShowStopButton}" MinWidth="110" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                                        IsVisible="{Binding ConfirmingStop}">
+                                <TextBlock Text="Stop the merge? The unfinished file will be discarded." VerticalAlignment="Center" FontWeight="Bold" />
+                                <Button Content="Yes, stop" Classes="btn danger" Command="{Binding ConfirmStopCommand}" />
+                                <Button Content="Keep going" Classes="btn" Command="{Binding KeepGoingCommand}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <!-- Why Start is (not) available -->
+                        <TextBlock Grid.Row="2" Text="{Binding StartHint}" Classes="hint" FontSize="13" Margin="2 6 0 0"
+                                   IsVisible="{Binding MergeRunning, Converter={StaticResource Not}}" />
+
+                        <!-- Result / check message -->
+                        <Border Grid.Row="3" IsVisible="{Binding HasMessage}" Margin="0 10 0 0" Padding="12 8"
+                                Background="{Binding MessageKind, Converter={StaticResource Kind}}"
+                                BorderBrush="{Binding MessageKind, Converter={StaticResource Kind}, ConverterParameter=edge}"
+                                BorderThickness="5 0 0 0" BoxShadow="{DynamicResource Sunken}">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="{Binding MessageTitle}" FontWeight="Bold" FontSize="14" />
+                                <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                                    <TextBlock Text="{Binding MessageText}" TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Progress with moving candy stripes -->
+                        <StackPanel Grid.Row="4" Spacing="6" Margin="0 12 0 0">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Text="{Binding PhaseText}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding PercentText}" FontWeight="Bold" FontSize="22" />
+                            </Grid>
+                            <Border Classes="sunken" Padding="3">
+                                <ui:CandyBar Height="26" Value="{Binding ProgressValue}" IsActive="{Binding ProgressActive}"
+                                             FillA="{Binding ProgressFillA}" FillB="{Binding ProgressFillB}"
+                                             AutomationProperties.Name="Merge progress" />
+                            </Border>
+                            <TextBlock Text="{Binding SpeedText}" Classes="hint" FontSize="13" />
+                        </StackPanel>
+
+                        <!-- Technical details: lives inside the card and uses the remaining height -->
+                        <DockPanel Grid.Row="5" Margin="0 12 0 0">
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8">
+                                <Button Content="{Binding LogToggleLabel}" Classes="btn" Command="{Binding ToggleLogCommand}"
+                                        ToolTip.Tip="Show or hide the log (Ctrl+L)" />
+                                <Button Content="{Binding CopyLabel}" Classes="btn" Command="{Binding CopyLogCommand}"
+                                        IsVisible="{Binding LogExpanded}" ToolTip.Tip="Copy the whole log" />
+                            </StackPanel>
+                            <Border Classes="sunken" Padding="8" Margin="0 8 0 0" IsVisible="{Binding LogExpanded}">
+                                <TextBox Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                                         Background="Transparent" BorderThickness="0" Padding="0"
+                                         FontFamily="{StaticResource Mono}" FontSize="11"
+                                         TextWrapping="NoWrap" AutomationProperties.Name="Merge log" />
+                            </Border>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </DockPanel>
+
+        <!-- ================= SETTINGS OVERLAY (floats above everything, never scrolls the page) ================= -->
+        <Border IsVisible="{Binding SettingsExpanded}" Background="{DynamicResource Scrim}">
+            <Border Classes="card" Background="{DynamicResource Face}" Width="500"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22 18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Settings" Classes="stepTitle" />
+                    <StackPanel Spacing="2">
+                        <CheckBox Content="Install updates automatically" IsChecked="{Binding AutoUpdateEnabled, Mode=TwoWay}" />
+                        <TextBlock Classes="hint" Margin="28 0 0 0"
+                                   Text="The app checks for a new version when it opens and installs it when you are not merging." />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <CheckBox Content="Send usage reports" IsChecked="{Binding TelemetryEnabled, Mode=TwoWay}" />
+                        <TextBlock Classes="hint" Margin="28 0 0 0"
+                                   Text="Shares the app version, your system type and the packages you pick. Your user name is removed from file locations." />
+                    </StackPanel>
+                    <Button Content="Close (Esc)" Classes="btn primary" MinWidth="140" HorizontalAlignment="Left"
+                            Command="{Binding ToggleSettingsCommand}" />
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</Window>

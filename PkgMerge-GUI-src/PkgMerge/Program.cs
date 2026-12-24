@@ -7,6 +7,7 @@ using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Runtime;
 using System.Threading;
 using System.Threading.Tasks;
 using LibOrbisPkg.GP4;
@@ -14,6 +15,7 @@ using LibOrbisPkg.PFS;
 using LibOrbisPkg.PKG;
 using LibOrbisPkg.SFO;
 using LibOrbisPkg.Util;
+using FpkgZ.Pkgz;
 
 public static class PkgMergeEngine
 {
@@ -21,7 +23,7 @@ public static class PkgMergeEngine
 
     const string Zero = "00000000000000000000000000000000";
 
-    sealed class Source : IDisposable
+    sealed class Source : IMergeInput
     {
         public readonly MemoryMappedFile Mmf;
         public readonly Pkg Pkg;
@@ -43,24 +45,179 @@ public static class PkgMergeEngine
             Pfsc = new PFSCReader(outer.GetFile("pfs_image.dat").GetView());
             Inner = new PfsReader(Pfsc);
         }
-        public void Dispose() { va.Dispose(); Mmf.Dispose(); }
+        public void Dispose() { Inner?.Dispose(); Pfsc.Dispose(); va.Dispose(); Mmf.Dispose(); }
+
+        public string Describe => "package";
+        public string ContentId => Pkg.Header.content_id ?? "";
+        public long InnerTimeSec => Inner.Header.InodeBlockSig.Time1_sec;
+        public IEnumerable<InFile> Files(bool transplant, bool recompress)
+        {
+            var list = new List<InFile>();
+            WalkPfs(Inner.GetURoot(), "", (path, f) =>
+            {
+                if (path == "sce_discmap_patch.plt") return;     // real tool/gengp4_app omits the patch discmap in a merged app
+                if (f.size != f.compressed_size)
+                    throw new NotSupportedException($"{path}: per-file PFSC compression, not handled yet (refusing to produce a corrupt package)");
+                PfscSectorSource ts = null;
+                if (transplant && f.size > 0)
+                {
+                    int n = (int)((f.size + 0xFFFF) / 0x10000);
+                    int first = (int)(f.offset / 0x10000);
+                    ts = new PfscSectorSource { Recompress = recompress, Reader = Pfsc, Blocks = f.blocks ?? Enumerable.Range(first, n).ToArray() };
+                }
+                list.Add(new InFile { Path = path, Size = f.size, Write = CopyFrom(f.GetView(), f.size), Ts = ts, Pfs = f, Src = this });
+            });
+            return list;
+        }
+        public IEnumerable<InEntry> Entries()
+        {
+            foreach (var (name, off, size, meta) in SysEntries(this))
+            {
+                var mmf = Mmf; var pkg = Pkg;
+                Action<Stream> w = s => { using var v = mmf.CreateViewStream(off, size, MemoryMappedFileAccess.Read); v.CopyTo(s); };
+                if (meta.Encrypted)   // e.g. npbind.dat / nptitle.dat: decrypt now, the builder re-encrypts for the output
+                {
+                    long padded = (size + 15) & ~15L;                 // ciphertext is stored in whole 16-byte blocks
+                    byte[] raw = new byte[padded];
+                    using (var v = mmf.CreateViewStream(off, padded, MemoryMappedFileAccess.Read)) v.Read(raw, 0, raw.Length);
+                    var plain = Entry.Decrypt(raw, pkg.Header.content_id, Zero, meta);
+                    Array.Resize(ref plain, (int)size);
+                    w = s => s.Write(plain, 0, plain.Length);
+                }
+                yield return new InEntry { Name = name, Size = size, Write = w };
+            }
+        }
+    }
+
+    // ---- merge inputs: a .pkg, or a folder dump ------------------------------------------------------------------
+    sealed class InFile { public string Path; public long Size; public Action<Stream> Write; public PfscSectorSource Ts; public PfsReader.File Pfs; public Source Src; }
+    sealed class InEntry { public string Name; public long Size; public Action<Stream> Write; }
+
+    interface IMergeInput : IDisposable
+    {
+        bool CanTransplant { get; }
+        string ContentId { get; }
+        long InnerTimeSec { get; }                 // timestamp stamped on the merged image (taken from the update)
+        string Describe { get; }
+        IEnumerable<InFile> Files(bool transplant, bool recompress);   // inner PFS payload
+        IEnumerable<InEntry> Entries();                                // sce_sys / body entries, plain (already decrypted)
+    }
+
+    /// <summary>
+    /// A folder dump (already-extracted package). Two layouts are recognised:
+    ///   Image0/ (+ optional Sc0/)  - the orbis-pub-cmd img_extract style: Image0 = PFS payload, Sc0 = sce_sys content
+    ///   plain root                  - payload at the top level with a sce_sys/ folder (GP4 project style)
+    /// Nothing is copied or staged: every file is streamed from its place when the merged package is written.
+    /// </summary>
+    sealed class FolderInput : IMergeInput
+    {
+        readonly string payloadRoot, sysRoot;
+        public string Describe { get; }
+        public bool CanTransplant => false;       // loose files have no PFSC sectors to reuse
+        public string ContentId { get; private set; } = "";
+        public long InnerTimeSec { get; private set; }
+        public FolderInput(string path)
+        {
+            path = Path.GetFullPath(path);
+            string image0 = Path.Combine(path, "Image0"), sc0 = Path.Combine(path, "Sc0");
+            if (Directory.Exists(image0))
+            {
+                payloadRoot = image0;
+                sysRoot = Directory.Exists(sc0) ? sc0 : Path.Combine(image0, "sce_sys");
+                Describe = "folder (Image0" + (Directory.Exists(sc0) ? " + Sc0" : "") + ")";
+            }
+            else
+            {
+                payloadRoot = path; sysRoot = Path.Combine(path, "sce_sys");
+                Describe = "folder";
+            }
+            var sfoPath = Path.Combine(sysRoot, "param.sfo");
+            if (!File.Exists(sfoPath)) throw new Exception("Folder has no param.sfo (looked in " + sysRoot + "): " + path);
+            var sfo = ParamSfo.FromStream(new MemoryStream(File.ReadAllBytes(sfoPath)));
+            ContentId = (sfo["CONTENT_ID"] as Utf8Value)?.Value ?? "";
+            InnerTimeSec = new DateTimeOffset(File.GetLastWriteTimeUtc(sfoPath)).ToUnixTimeSeconds();
+        }
+        static Action<Stream> Reader(string full, long size) => s =>
+        {
+            using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, FileOptions.SequentialScan))
+            {
+                var inject = Environment.GetEnvironmentVariable("PKGMERGE_TEST_FAIL_FILE");   // test hook: prove failed runs leave nothing behind
+                if (inject != null && full.Contains(inject)) throw new IOException("injected failure while reading " + full);
+                if (fs.Length != size) throw new IOException("file changed while merging: " + full);
+                fs.CopyTo(s, 1 << 20);
+            }
+        };
+        static IEnumerable<(string rel, string full, long size)> Enumerate(string root)
+        {
+            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = 0, MatchType = MatchType.Win32 };
+            foreach (var fi in new DirectoryInfo(root).EnumerateFiles("*", opts))
+                yield return (Path.GetRelativePath(root, fi.FullName).Replace('\\', '/'), fi.FullName, fi.Length);
+        }
+        // Same split the package builder makes: an sce_sys file whose name the format knows becomes a body entry (param.sfo, icon0.png,
+        // trophy/..., ...); entries the builder regenerates itself are dropped; any other sce_sys file stays an ordinary payload file.
+        static bool IsEntryName(string rel) => EntryNames.NameToId.TryGetValue(rel, out var id) && !Gp4Creator.GeneratedEntries.Contains(id);
+        static bool IsGeneratedName(string rel) => EntryNames.NameToId.TryGetValue(rel, out var id) && Gp4Creator.GeneratedEntries.Contains(id);
+        public IEnumerable<InFile> Files(bool transplant, bool recompress)
+        {
+            foreach (var (rel, full, size) in Enumerate(payloadRoot))
+            {
+                if (rel == "sce_discmap_patch.plt") continue;
+                if (rel.StartsWith("sce_sys/", StringComparison.Ordinal) && (IsEntryName(rel.Substring(8)) || IsGeneratedName(rel.Substring(8)))) continue;
+                yield return new InFile { Path = rel, Size = size, Write = Reader(full, size) };
+            }
+            if (!sysRoot.StartsWith(payloadRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) && Directory.Exists(sysRoot))   // separate Sc0 folder
+                foreach (var (rel, full, size) in Enumerate(sysRoot))
+                    if (!IsEntryName(rel) && !IsGeneratedName(rel))
+                        yield return new InFile { Path = "sce_sys/" + rel, Size = size, Write = Reader(full, size) };
+        }
+        public IEnumerable<InEntry> Entries()
+        {
+            if (!Directory.Exists(sysRoot)) yield break;
+            foreach (var (rel, full, size) in Enumerate(sysRoot))
+                if (IsEntryName(rel)) yield return new InEntry { Name = rel, Size = size, Write = Reader(full, size) };
+        }
+        public void Dispose() { }
+    }
+
+    static bool IsFolder(string p) => Directory.Exists(p);
+    static long InputSize(string p)
+    {
+        try { return IsFolder(p) ? new DirectoryInfo(p).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : new FileInfo(p).Length; }
+        catch { return 0; }
+    }
+    // --set KEY=VALUE: integer fields accept decimal or 0x..., everything else is stored as text; unknown keys are created.
+    static void ApplySfoOverride(ParamSfo sfo, string key, string val)
+    {
+        var cur = sfo[key];
+        bool wantInt = cur is IntegerValue || (cur == null && (val.StartsWith("0x") || int.TryParse(val, out _)) && key.ToUpperInvariant() != "VERSION" && key.ToUpperInvariant() != "APP_VER");
+        if (wantInt)
+        {
+            int n = val.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Convert.ToInt32(val.Substring(2), 16) : int.Parse(val);
+            if (cur is IntegerValue iv) iv.Value = n; else sfo[key] = new IntegerValue(key, n);
+        }
+        else if (cur is Utf8Value uv) uv.Value = val;
+        else sfo[key] = new Utf8Value(key, val, Math.Max(val.Length + 1, 4));
     }
 
     sealed class Tree
     {
         public readonly FSDir Root = new FSDir();
         public long Files, Bytes;
+        // O(1) lookups: a remaster can have 100k+ files in a single directory, and a linear scan per file made planning quadratic
+        readonly Dictionary<string, FSDir> dirCache = new Dictionary<string, FSDir>(StringComparer.Ordinal);
+        readonly Dictionary<FSDir, Dictionary<string, int>> fileIndex = new Dictionary<FSDir, Dictionary<string, int>>();
+        readonly Dictionary<FSDir, Dictionary<string, FSDir>> subIndex = new Dictionary<FSDir, Dictionary<string, FSDir>>();
         FSDir Dir(string path)
         {
-            var cur = Root;
-            if (path == "") return cur;
-            foreach (var part in path.Split('/'))
-            {
-                var d = cur.Dirs.FirstOrDefault(x => x.name == part);
-                if (d == null) { d = new FSDir { name = part, Parent = cur }; cur.Dirs.Add(d); }
-                cur = d;
-            }
-            return cur;
+            if (path == "") return Root;
+            if (dirCache.TryGetValue(path, out var hit)) return hit;
+            int i = path.LastIndexOf('/');
+            var parent = Dir(i < 0 ? "" : path.Substring(0, i));
+            var name = path.Substring(i + 1);
+            if (!subIndex.TryGetValue(parent, out var subs)) { subs = new Dictionary<string, FSDir>(StringComparer.Ordinal); subIndex[parent] = subs; foreach (var e in parent.Dirs) subs[e.name] = e; }
+            if (!subs.TryGetValue(name, out var d)) { d = new FSDir { name = name, Parent = parent }; parent.Dirs.Add(d); subs[name] = d; }
+            dirCache[path] = d;
+            return d;
         }
         // returns size of the file that was replaced (or -1 if new)
         public long Put(string path, long size, Action<Stream> writer, PfscSectorSource ts = null)
@@ -68,11 +225,11 @@ public static class PkgMergeEngine
             int i = path.LastIndexOf('/');
             var dir = Dir(i < 0 ? "" : path.Substring(0, i));
             var name = path.Substring(i + 1);
-            long replaced = -1;
-            var old = dir.Files.FirstOrDefault(f => f.name == name);
-            if (old != null) { replaced = old.Size; dir.Files.Remove(old); }
-            dir.Files.Add(new FSFile(ts != null ? (Action<Stream>)(s => { }) : writer, name, size) { Parent = dir, Transplant = ts });
-            return replaced;
+            if (!fileIndex.TryGetValue(dir, out var idx)) { idx = new Dictionary<string, int>(StringComparer.Ordinal); fileIndex[dir] = idx; for (int k = 0; k < dir.Files.Count; k++) idx[dir.Files[k].name] = k; }
+            var nf = new FSFile(ts != null ? (Action<Stream>)(s => { }) : writer, name, size) { Parent = dir, Transplant = ts };
+            if (idx.TryGetValue(name, out int at)) { long replaced = dir.Files[at].Size; dir.Files[at] = nf; return replaced; }
+            idx[name] = dir.Files.Count; dir.Files.Add(nf);
+            return -1;
         }
     }
 
@@ -243,21 +400,35 @@ public static class PkgMergeEngine
             Dump(s0.Inner.GetURoot(), "");
             return 0;
         }
+        if (a.Length == 2 && a[0] == "--verify-pkgz")
+        {
+            PkgzWriter.Verify(a[1], Console.WriteLine);
+            Console.WriteLine("PKGZ VERIFY PASSED");
+            return 0;
+        }
         bool dry = a.Contains("--dry-run");
         bool transplant = !a.Contains("--no-transplant");
         bool recompress = a.Contains("--recompress");
+        bool pkgz = a.Contains("--pkgz");
+        if (a.Contains("--pkgz-chunked")) PkgzWriter.Chunking = PkgzChunking.Always;
         bool progress = a.Contains("--progress");
-        string category = null; bool keepSysVer = false; string verify = "none";   // post-merge self-check disabled by default
+        var sfoSet = new List<KeyValuePair<string, string>>(); string category = null; bool keepSysVer = false; string verify = "none";   // post-merge self-check disabled by default
         var pos = new List<string>();
         for (int i = 0; i < a.Length; i++)
         {
-            if (a[i] == "--dry-run" || a[i] == "--no-transplant" || a[i] == "--recompress" || a[i] == "--progress") continue;
+            if (a[i] == "--dry-run" || a[i] == "--no-transplant" || a[i] == "--recompress" || a[i] == "--pkgz" || a[i] == "--pkgz-chunked" || a[i] == "--progress") continue;
             if (a[i] == "--keep-sysver") { keepSysVer = true; continue; }
             if (a[i] == "--category") { category = a[++i]; continue; }
+            if (a[i] == "--set")
+            {
+                var kv = a[++i]; int eq = kv.IndexOf('=');
+                if (eq <= 0) { Console.WriteLine("--set expects KEY=VALUE, got: " + kv); return 1; }
+                sfoSet.Add(new KeyValuePair<string, string>(kv.Substring(0, eq), kv.Substring(eq + 1))); continue;
+            }
             if (a[i] == "--verify") { verify = a[++i]; continue; }
             pos.Add(a[i]);
         }
-        if (pos.Count != 3) { Console.WriteLine("usage: pkg_merge [--dry-run] [--progress] [--recompress] [--verify none|fast|full] [--category gd|gp] [--keep-sysver] game.pkg update.pkg out_dir"); return 1; }
+        if (pos.Count != 3) { Console.WriteLine("usage: pkg_merge [--dry-run] [--progress] [--recompress] [--pkgz [--pkgz-chunked]] [--verify none|fast|full] [--category gd|gp] [--keep-sysver] [--set KEY=VALUE ...] base update out_dir   (base/update: a .pkg file or a folder dump)"); return 1; }
 
         // --progress: all the normal human-readable lines above/below move to stderr (still visible, e.g. in an
         // "advanced log"), and the real stdout is reserved for newline-delimited JSON events a GUI can parse.
@@ -269,9 +440,27 @@ public static class PkgMergeEngine
 
         try
         {
-        using var game = new Source(pos[0]);
-        using var upd = new Source(pos[1]);
-        if (transplant && !(game.CanTransplant && upd.CanTransplant)) { Console.WriteLine("note: source images are not 64 KiB-block PFSC; falling back to --no-transplant"); transplant = false; }
+        foreach (var inp in new[] { pos[0], pos[1] })
+            if (!IsFolder(inp) && !File.Exists(inp)) throw new FileNotFoundException("Input not found: " + inp);
+            else if (!IsFolder(inp) && inp.EndsWith(".pkgz", StringComparison.OrdinalIgnoreCase))
+                throw new Exception(inp + " is a .pkgz (a merge result). Merge the original .pkg files or extracted folders instead.");
+        if (Path.GetFullPath(pos[0]).TrimEnd('/', '\\') == Path.GetFullPath(pos[1]).TrimEnd('/', '\\'))
+            throw new Exception("The base and the update are the same " + (IsFolder(pos[0]) ? "folder" : "file") + ". Pick the base game and its update.");
+        // The output must never land inside an input folder (it would be walked as input) or overwrite an input package.
+        foreach (var inp in new[] { pos[0], pos[1] })
+        {
+            var full = Path.GetFullPath(inp).TrimEnd('/', '\\'); var outFull = Path.GetFullPath(pos[2]).TrimEnd('/', '\\');
+            if (IsFolder(inp) && (outFull + Path.DirectorySeparatorChar).StartsWith(full + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("The output folder is inside an input folder (" + inp + "). Choose an output folder outside the dumps.");
+        }
+        using IMergeInput game = IsFolder(pos[0]) ? new FolderInput(pos[0]) : new Source(pos[0]);
+        using IMergeInput upd = IsFolder(pos[1]) ? new FolderInput(pos[1]) : new Source(pos[1]);
+        if (transplant && !(game.CanTransplant && upd.CanTransplant))
+        {
+            Console.WriteLine(game is Source && upd is Source ? "note: source images are not 64 KiB-block PFSC; falling back to --no-transplant"
+                                                              : "note: a folder input has no compressed sectors to reuse; files are written as plain data");
+            transplant = false;
+        }
         var tree = new Tree();
         var pfsSrc = new Dictionary<string, (Source src, PfsReader.File f)>();
         var entryWriters = new Dictionary<string, Action<Stream>>();
@@ -287,51 +476,28 @@ public static class PkgMergeEngine
 
         // 1) PFS payload: game first, then the update overlays it (same semantics as xcopy /e /y)
         foreach (var (src, isUpd) in new[] { (game, false), (upd, true) })
-            WalkPfs(src.Inner.GetURoot(), "", (path, f) =>
+            foreach (var f in src.Files(transplant, recompress))
             {
-                if (path == "sce_discmap_patch.plt") return;     // real tool/gengp4_app omits the patch discmap in a merged app
-                if (f.size != f.compressed_size)
-                    throw new NotSupportedException($"{path}: per-file PFSC compression, not handled yet (refusing to produce a corrupt package)");
-                PfscSectorSource ts = null;
-                if (transplant && f.size > 0)
-                {
-                    int n = (int)((f.size + 0xFFFF) / 0x10000);
-                    int first = (int)(f.offset / 0x10000);
-                    ts = new PfscSectorSource { Recompress = recompress, Reader = src.Pfsc, Blocks = f.blocks ?? Enumerable.Range(first, n).ToArray() };
-                }
-                pfsSrc[path] = (src, f);
-                Add(src, path, f.size, CopyFrom(f.GetView(), f.size), isUpd, ts);
-            });
+                if (f.Pfs != null) pfsSrc[f.Path] = (f.Src, f.Pfs); else pfsSrc.Remove(f.Path);   // a later folder file replaces an earlier package file
+                Add(null, f.Path, f.Size, f.Write, isUpd, f.Ts);
+            }
 
-        // 2) PKG-body entries ("Sc0": icon0.png, pic1.png, trophy, ... and param.sfo). Update wins.
-        byte[] paramSfo = null; string gameAppVer = null;
+        // 2) body entries ("Sc0": icon0.png, pic1.png, trophy, ... and param.sfo). Update wins.
+        byte[] paramSfo = null; string gameAppVer = null, updPubTool = null; ParamSfo gameSfo = null;
         foreach (var (src, isUpd) in new[] { (game, false), (upd, true) })
-            foreach (var (name, off, size, meta) in SysEntries(src))
+            foreach (var e in src.Entries())
             {
+                var name = e.Name;
                 if (name == "app/playgo-chunk.dat") continue;   // real orbis-pub-cmd drops this update-only entry for app volumes
                 var path = "sce_sys/" + name;
-                var mmf = src.Mmf;
-                Action<Stream> w = s =>
-                {
-                    using var v = mmf.CreateViewStream(off, size, MemoryMappedFileAccess.Read);
-                    v.CopyTo(s);
-                };
-                if (meta.Encrypted)   // e.g. npbind.dat / nptitle.dat: decrypt now, the builder re-encrypts for the output
-                {
-                    long padded = (size + 15) & ~15L;                 // ciphertext is stored in whole 16-byte blocks
-                    byte[] raw = new byte[padded];
-                    using (var v = mmf.CreateViewStream(off, padded, MemoryMappedFileAccess.Read)) v.Read(raw, 0, raw.Length);
-                    var plain = Entry.Decrypt(raw, src.Pkg.Header.content_id, Zero, meta);
-                    Array.Resize(ref plain, (int)size);
-                    w = s => s.Write(plain, 0, plain.Length);
-                }
+                var w = e.Write;
                 if (name == "param.sfo")
                 {
-                    using var v = mmf.CreateViewStream(off, size, MemoryMappedFileAccess.Read);
-                    var sfo = ParamSfo.FromStream(v);
-                    if (!isUpd) { gameAppVer = (sfo["APP_VER"] as Utf8Value)?.Value; }
+                    var sfo = ParamSfo.FromStream(new MemoryStream(Capture(w)));
+                    if (!isUpd) { gameAppVer = (sfo["APP_VER"] as Utf8Value)?.Value; gameSfo = ParamSfo.FromStream(new MemoryStream(Capture(w))); }
                     else
                     {
+                        updPubTool = (sfo["PUBTOOLINFO"] as Utf8Value)?.Value;
                         sfo["PUBTOOLVER"] = null; sfo["PUBTOOLINFO"] = null;   // builder regenerates these
                         // orbis-pub-cmd img_extract turns a patch's param.sfo into app form; replicate that:
                         if (category == null && (sfo["CATEGORY"] as Utf8Value)?.Value == "gp")
@@ -348,6 +514,8 @@ public static class PkgMergeEngine
                         I("APP_TYPE", 1); I("DEV_FLAG", 0); I("DOWNLOAD_DATA_SIZE", 0); S("FORMAT", "obs", 4);
                         for (int n = 1; n <= 7; n++) S("SERVICE_ID_ADDCONT_ADD_" + n, "", 20);
                         if (sfo["SYSTEM_VER"] is IntegerValue sv && sv.Value < 0x05050000 && !keepSysVer) sv.Value = 0x05050000;
+                        // explicit overrides (remaster flags, version strings, ...) always win, applied last
+                        foreach (var kv in sfoSet) ApplySfoOverride(sfo, kv.Key, kv.Value);
                         using var ms = new MemoryStream(); sfo.Write(ms); paramSfo = ms.ToArray();
                         var data = paramSfo;
                         tree.Put(path, data.Length, s => s.Write(data, 0, data.Length));
@@ -355,7 +523,7 @@ public static class PkgMergeEngine
                     continue;
                 }
                 entryWriters[path] = w;
-                Add(src, path, size, w, isUpd);
+                Add(null, path, e.Size, w, isUpd);
             }
         if (paramSfo == null) throw new Exception("update has no param.sfo");
 
@@ -368,13 +536,21 @@ public static class PkgMergeEngine
         Canon(tree.Root);   // deterministic physical layout, independent of game/update arrival order
 
         var msf = ParamSfo.FromStream(new MemoryStream(paramSfo));
-        string contentId = (msf["CONTENT_ID"] as Utf8Value)?.Value ?? upd.Pkg.Header.content_id;
+        // Make every field that differs from the base visible (APP_VER / VERSION / REMASTER_TYPE / ...), so a bad flag or version
+        // is caught before a 40 GB package is written, and so scripts can assert on it.
+        if (gameSfo != null)
+            foreach (var v in msf.Values)
+            {
+                string was = gameSfo.GetValueByName(v.Name)?.ToString() ?? "(absent)", now = v.ToString();
+                if (was != now) Console.WriteLine("param.sfo  : " + v.Name + "  base=" + was + "  merged=" + now);
+            }
+        foreach (var kv in sfoSet) Console.WriteLine("param.sfo  : override " + kv.Key + " = " + kv.Value);
+        string contentId = (msf["CONTENT_ID"] as Utf8Value)?.Value ?? upd.ContentId;
         // creation date from the update's PUBTOOLINFO (same as Gp4Creator does)
         DateTime created = default; bool useTime = false;
         {
-            var o = upd.Pkg.ParamSfo.ParamSfo["PUBTOOLINFO"] as Utf8Value;
             string cd = "", ct = "";
-            if (o != null) foreach (var kv in o.Value.Split(','))
+            if (updPubTool != null) foreach (var kv in updPubTool.Split(','))
                 {
                     var p = kv.Split('=');
                     if (p[0] == "c_date") cd = p[1].Substring(0, 4) + "-" + p[1].Substring(4, 2) + "-" + p[1].Substring(6, 2);
@@ -387,7 +563,7 @@ public static class PkgMergeEngine
             ContentId = contentId,
             VolumeType = VolumeType.pkg_ps4_app,
             Passcode = Zero,
-            TimeStamp = new DateTime(1970, 1, 1).AddSeconds(upd.Inner.Header.InodeBlockSig.Time1_sec),
+            TimeStamp = new DateTime(1970, 1, 1).AddSeconds(upd.InnerTimeSec),
             CreationDate = created,
             UseCreationTime = useTime,
             RootDir = tree.Root,
@@ -408,7 +584,10 @@ public static class PkgMergeEngine
         Console.WriteLine($"game files carried over untouched : {keptFiles - overFiles + overFiles - overFiles}");
         Console.WriteLine($"files overridden by update        : {overFiles}  ({Mb(overBytes)} of game data NOT copied)");
         Console.WriteLine($"files added by update             : {newFiles}  ({Mb(newBytes)})");
-        Console.WriteLine($"approx. output size               : {Mb(total)}  (this is the ONLY disk space used)");
+        long legacyTotal = total;
+        long estimate = pkgz ? (long)(legacyTotal * 0.56) : legacyTotal;  // measured inner-image ratio, see STEP2_RESEARCH.md
+        long peakNeed = pkgz ? legacyTotal + estimate : legacyTotal;
+        Console.WriteLine($"approx. output size               : {Mb(estimate)}  ({(pkgz ? ".pkgz" : ".pkg")})");
 
         Directory.CreateDirectory(pos[2]);
         long free = -1; bool spaceOk = true;
@@ -416,7 +595,7 @@ public static class PkgMergeEngine
         {
             free = new DriveInfo(Path.GetFullPath(pos[2])).AvailableFreeSpace;
             Console.WriteLine($"free space on target              : {Mb(free)}");
-            spaceOk = free >= total + (total / 50) + (64L << 20);
+            spaceOk = free >= peakNeed + (peakNeed / 50) + (64L << 20);
             if (!spaceOk) Console.WriteLine("NOT ENOUGH FREE SPACE for the output package.");
         }
         catch (Exception) { /* can't determine; carry on (the GUI does its own independent check too) */ }
@@ -425,7 +604,7 @@ public static class PkgMergeEngine
         {
             Json(new ProgressPlan(
                 "plan", contentId, (msf["CATEGORY"] as Utf8Value)?.Value ?? "",
-                (msf["APP_VER"] as Utf8Value)?.Value ?? "", total, free, spaceOk,
+                (msf["APP_VER"] as Utf8Value)?.Value ?? "", estimate, free, spaceOk,
                 (int)keptFiles, (int)overFiles, (int)newFiles, overBytes));
             return spaceOk ? 0 : 2;
         }
@@ -435,7 +614,12 @@ public static class PkgMergeEngine
             return 2;
         }
 
-        var outPath = Path.Combine(pos[2], contentId + ".pkg");
+        var outPath = Path.Combine(pos[2], contentId + (pkgz ? ".pkgz" : ".pkg"));
+        // Build under a temporary name and only rename on success: a crash, a full disk or a cancelled run must never leave something
+        // at the final name that looks like a finished package (the file is preallocated to full size, so an unfinished one looks complete).
+        var buildPath = pkgz ? Path.Combine(pos[2], contentId + ".pkg.tmp") : outPath + ".partial";
+        foreach (var stale in new[] { buildPath, outPath + ".partial" })
+            try { if (File.Exists(stale)) File.Delete(stale); } catch (IOException) { throw new IOException("Cannot remove the leftover temporary file " + stale + ". Close whatever is using it and try again."); }
         Json(new ProgressPhase("phase", "preparing", "Preparing", 2.0));
 
         // --progress: a lightweight background poller turns the library's ProgressState counters (purely additive;
@@ -462,14 +646,62 @@ public static class PkgMergeEngine
             catch (OperationCanceledException) { }
         }, progressCts.Token) : Task.CompletedTask;
 
-        new PkgBuilder(props).Write(outPath, Console.WriteLine);
+        try { new PkgBuilder(props).Write(buildPath, Console.WriteLine); }
+        catch { progressCts.Cancel(); try { if (File.Exists(buildPath)) File.Delete(buildPath); } catch { } throw; }
         progressCts.Cancel();
         try { progressTask.Wait(500); } catch { }
         // Safety net: on a merge fast enough that the 120ms poller never caught the later phases (common for small
         // games), make sure the GUI still sees them once, in order, before moving on -- a backward-looking jump in
         // a percentage is harmless, a progress bar that silently skipped straight from 5% to "done" is confusing.
         Json(new ProgressPhase("phase", "signing", "Signing and encrypting", 55.0));
+
+        if (pkgz)
+        {
+            var sourcesForManifest = new[]
+            {
+                new PkgzSource { Path = pos[0], Size = InputSize(pos[0]), ContentId = game.ContentId },
+                new PkgzSource { Path = pos[1], Size = InputSize(pos[1]), ContentId = upd.ContentId },
+            };
+            try
+            {
+                PkgzWriter.Write(buildPath, outPath, sourcesForManifest, Console.WriteLine,
+                    (id, label, pct) => Json(new ProgressPhase("phase", id, label, pct)),
+                    (done, totalUnits, lo, hi) => Json(new ProgressTick("tick", done, totalUnits, new[] { lo, hi })),
+                    verify != "none");
+            }
+            finally { try { if (File.Exists(buildPath)) File.Delete(buildPath); } catch { /* best effort */ } }
+            Json(new ProgressPhase("phase", "finishing", "Finishing up", 96.0));
+            Json(new ProgressFinished("finished", outPath, new FileInfo(outPath).Length));
+            // .pkgz writes allocate very large byte[] buffers on the Large Object Heap (one per blob,
+            // read via PkgzAnalyzer.ReadAll). After the write they are unreachable but the LOH is not
+            // auto-compacted, so the process RSS stays elevated. Force repeated full blocking GCs with
+            // compaction until the heap stops shrinking, then give .NET a chance to return committed
+            // segments to the OS.
+            // First release the source packages: their PfsReader.dinodes[] arrays (one entry per PFS file,
+            // scales with game size) and directory trees are still reachable via the using variables.
+            // Dispose() nulls those references so the GC can collect the large arrays.
+            // Also drop pfsSrc/entryWriters/tree: they hold PfsReader.File objects (with blocks[] int arrays)
+            // and Action<Stream> delegates that capture large objects, keeping them reachable after the merge.
+            game.Dispose();
+            upd.Dispose();
+            pfsSrc.Clear();
+            entryWriters.Clear();
+            tree = null;
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            var prev = long.MaxValue;
+            for (int i = 0; i < 5; i++)
+            {
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                var now = GC.GetGCMemoryInfo().HeapSizeBytes;
+                if (now >= prev) break;   // heap stopped shrinking
+                prev = now;
+            }
+            return 0;
+        }
+
         Json(new ProgressPhase("phase", "finishing", "Finishing up (checksums)", 90.0));
+        File.Move(buildPath, outPath, true);   // atomic on the same volume: the final name only ever holds a complete package
 
         Console.WriteLine("wrote " + outPath + "  " + Mb(new FileInfo(outPath).Length));
         Json(new ProgressDone("done", outPath, new FileInfo(outPath).Length));

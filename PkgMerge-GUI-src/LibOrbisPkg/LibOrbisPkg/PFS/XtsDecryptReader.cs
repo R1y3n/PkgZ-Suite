@@ -7,7 +7,7 @@ namespace LibOrbisPkg.PFS
   /// <summary>
   /// Provides XTS decryption on an IMemoryReader
   /// </summary>
-  public class XtsDecryptReader : IMemoryReader
+  public class XtsDecryptReader : IMemoryReader, ISpanReader
   {
     private byte[] dataKey;
     private byte[] tweakKey;
@@ -96,20 +96,6 @@ namespace LibOrbisPkg.PFS
       public byte[] encryptedTweak;
     }
 
-    /// <summary>
-    /// Precondition: activeSector is set
-    /// Postconditions:
-    /// - sectorOffset is reset to 0
-    /// - sectorBuf[] is filled with decrypted sector
-    /// - position is updated
-    /// </summary>
-    private void ReadSectorBuffer(XtsBlockTransform x, int currentSector, byte[] sectorBuf)
-    {
-      reader.Read((long)currentSector * sectorSize, sectorBuf, 0, (int)sectorSize);
-      if (currentSector >= cryptStartSector)
-        x.DecryptSector(sectorBuf, (ulong)currentSector);
-    }
-
     private Ctx MakeCtx() => new Ctx
     {
       cipher = new AesManaged
@@ -135,28 +121,45 @@ namespace LibOrbisPkg.PFS
 
     public void Read(long position, byte[] buffer, int offset, int count)
     {
-      var ctx = xts.Value;   // per-thread transform: Read() is safe to call from several threads
-      var sectorBuf = new byte[sectorSize];
-      var currentSector = (int)(position / sectorSize);
-      var offsetIntoSector = (int)(position - (sectorSize * currentSector));
-      ReadSectorBuffer(ctx, currentSector, sectorBuf);
-      int totalRead = 0;
-      while (count > 0)
+      Read(position, new Span<byte>(buffer, offset, count));
+    }
+
+    /// <summary>
+    /// Reads and decrypts dst.Length bytes at position. Sector-aligned reads (the common case: 64 KiB blocks) are read
+    /// straight into dst and decrypted in place, all sectors of the request in one batch - no per-sector allocation,
+    /// no staging copy. Unaligned reads go through a pooled scratch buffer.
+    /// </summary>
+    public void Read(long position, Span<byte> dst)
+    {
+      if (dst.Length == 0) return;
+      var x = xts.Value;   // per-thread transform: Read() is safe to call from several threads
+      long ss = sectorSize;
+      if (position % ss == 0 && dst.Length % ss == 0)
       {
-        if (offsetIntoSector >= sectorSize)
-        {
-          currentSector++;
-          ReadSectorBuffer(ctx, currentSector, sectorBuf);
-          offsetIntoSector = 0;
-        }
-        int bufferedRead = Math.Min((int)sectorSize - offsetIntoSector, count);
-        Buffer.BlockCopy(sectorBuf, offsetIntoSector, buffer, offset, bufferedRead);
-        count -= bufferedRead;
-        offset += bufferedRead;
-        totalRead += bufferedRead;
-        offsetIntoSector += bufferedRead;
-        position += bufferedRead;
+        reader.ReadSpan(position, dst);
+        DecryptRun(x, dst, position / ss);
+        return;
       }
+      long first = position / ss, last = (position + dst.Length - 1) / ss;
+      int span = (int)((last - first + 1) * ss);
+      var tmp = System.Buffers.ArrayPool<byte>.Shared.Rent(span);
+      try
+      {
+        var t = new Span<byte>(tmp, 0, span);
+        reader.ReadSpan(first * ss, t);
+        DecryptRun(x, t, first);
+        t.Slice((int)(position - first * ss), dst.Length).CopyTo(dst);
+      }
+      finally { System.Buffers.ArrayPool<byte>.Shared.Return(tmp); }
+    }
+
+    /// <summary>Decrypts a run of whole sectors starting at sector number firstSector (sectors below the crypt start stay plaintext).</summary>
+    private void DecryptRun(XtsBlockTransform x, Span<byte> run, long firstSector)
+    {
+      long skip = Math.Max(0, (long)cryptStartSector - firstSector);   // leading plaintext sectors
+      long total = run.Length / sectorSize;
+      if (skip >= total) return;
+      x.CryptSectors(run.Slice((int)(skip * sectorSize)), (ulong)(firstSector + skip), (int)sectorSize, false);
     }
 
     public void Dispose()

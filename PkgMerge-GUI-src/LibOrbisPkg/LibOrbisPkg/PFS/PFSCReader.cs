@@ -57,18 +57,27 @@ namespace LibOrbisPkg.PFS
     public int SectorStoredLength(int idx) { var sz = sectorMap[idx + 1] - sectorMap[idx]; return sz > hdr.BlockSz2 ? hdr.BlockSz : (int)sz; }
     public bool IsZeroSector(int idx) { return sectorMap[idx + 1] - sectorMap[idx] > hdr.BlockSz2; }
     /// <summary>Thread-safe: returns the decompressed 64 KiB block idx (the shared-buffer Read() path is not thread-safe).</summary>
-    public void ReadBlockLogical(int idx, byte[] dst)
+    public void ReadBlockLogical(int idx, byte[] dst) => ReadBlockLogical(idx, new Span<byte>(dst));
+
+    /// <summary>Thread-safe, allocation-free (pooled scratch only for compressed sectors).</summary>
+    public void ReadBlockLogical(int idx, Span<byte> dst)
     {
-      if (IsZeroSector(idx)) { Array.Clear(dst, 0, dst.Length); return; }
+      if (IsZeroSector(idx)) { dst.Clear(); return; }
       int len = SectorStoredLength(idx);
-      var raw = new byte[len];
-      ReadSectorRaw(idx, raw);
-      if (len == hdr.BlockSz) { Buffer.BlockCopy(raw, 0, dst, 0, len); return; }   // stored raw
-      int got = ZlibEngine.Decompress(raw, 0, len, dst);
-      if (got < dst.Length) Array.Clear(dst, got, dst.Length - got);
+      if (len == hdr.BlockSz) { _accessor.ReadSpan(sectorMap[idx], dst.Slice(0, len)); return; }   // stored raw: straight into dst
+      var raw = System.Buffers.ArrayPool<byte>.Shared.Rent(len);
+      try
+      {
+        _accessor.ReadSpan(sectorMap[idx], new Span<byte>(raw, 0, len));
+        int got = ZlibEngine.Decompress(new ReadOnlySpan<byte>(raw, 0, len), dst);
+        if (got < dst.Length) dst.Slice(got).Clear();
+      }
+      finally { System.Buffers.ArrayPool<byte>.Shared.Return(raw); }
     }
     /// <summary>Reads the raw (possibly compressed) bytes of a sector.</summary>
     public void ReadSectorRaw(int idx, byte[] dst) { _accessor.Read(sectorMap[idx], dst, 0, (int)(sectorMap[idx + 1] - sectorMap[idx])); }
+    /// <summary>Reads the raw (possibly compressed) bytes of a sector straight into dst (no intermediate copy).</summary>
+    public void ReadSectorRaw(int idx, Span<byte> dst) { _accessor.ReadSpan(sectorMap[idx], dst.Slice(0, (int)(sectorMap[idx + 1] - sectorMap[idx]))); }
     
     /// <summary>
     /// Reads the sector at the given index into the given byte array.
@@ -95,21 +104,14 @@ namespace LibOrbisPkg.PFS
       else
       {
         // slow case: compressed sector
-        var sectorBuf = new byte[(int)sectorSize - 2];
-        _accessor.Read(sectorOffset + 2, sectorBuf, 0, (int)sectorSize - 2);
-        using (var bufStream = new MemoryStream(sectorBuf))
-        using (var ds = new DeflateStream(bufStream, CompressionMode.Decompress))
+        var raw = System.Buffers.ArrayPool<byte>.Shared.Rent((int)sectorSize);
+        try
         {
-          // DeflateStream.Read may return fewer bytes than asked on modern .NET: loop until the block is full.
-          int got = 0;
-          while (got < hdr.BlockSz)
-          {
-            int n = ds.Read(output, got, hdr.BlockSz - got);
-            if (n <= 0) break;
-            got += n;
-          }
+          _accessor.ReadSpan(sectorOffset, new Span<byte>(raw, 0, (int)sectorSize));
+          int got = ZlibEngine.Decompress(new ReadOnlySpan<byte>(raw, 0, (int)sectorSize), new Span<byte>(output, 0, hdr.BlockSz));
           if (got < hdr.BlockSz) Array.Clear(output, got, hdr.BlockSz - got);
         }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(raw); }
       }
     }
     

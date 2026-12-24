@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 
 namespace LibOrbisPkg.Util
 {
@@ -25,6 +25,7 @@ namespace LibOrbisPkg.Util
     }
     private Stream src;
     private long offset;
+    internal Stream Inner => src;
 
     public override bool CanRead => src.CanRead;
 
@@ -70,6 +71,24 @@ namespace LibOrbisPkg.Util
     public override void Write(byte[] buffer, int offset, int count)
     {
       src.Write(buffer, offset, count);
+    }
+  }
+
+  /// <summary>Lets bulk writers reach the raw memory behind a memory-mapped view stream (possibly wrapped in OffsetStreams).</summary>
+  static class MappedStreamAccess
+  {
+    /// <summary>
+    /// If s is (a wrapper around) a MemoryMappedViewStream, returns the view handle and the offset, inside the handle's
+    /// mapping, of s's current position, plus the number of bytes available from there.
+    /// </summary>
+    public static bool TryGetView(Stream s, out System.IO.MemoryMappedFiles.MemoryMappedViewStream view, out long offsetOfPosition, out long available)
+    {
+      while (s is OffsetStream os) s = os.Inner;
+      view = s as System.IO.MemoryMappedFiles.MemoryMappedViewStream;
+      if (view == null) { offsetOfPosition = 0; available = 0; return false; }
+      offsetOfPosition = view.PointerOffset + view.Position;
+      available = view.Length - view.Position;
+      return true;
     }
   }
 }

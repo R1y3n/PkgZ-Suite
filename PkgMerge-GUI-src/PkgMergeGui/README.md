@@ -6,17 +6,26 @@ itself works, and the console verification it already passed).
 
 ## Using it
 
-1. Run `PkgMergeGui.exe` (Windows) or `./PkgMergeGui` (Linux). A window opens.
-2. First time only: a short 4-step guide explains what's about to happen.
-3. Pick your base game .pkg, the update .pkg, and a folder to save to.
-4. PkgMerge checks both files and shows the exact output size, an estimated time, and whether you have enough
-   free space, before writing anything.
-5. Press Start. You'll see live progress - percentage, speed, and time remaining. It's safe to leave the window
-   alone; it isn't stuck even when the number doesn't move for a few seconds on small files.
-6. When it finishes, the merged package is ready to install.
+Run `PkgMergeGui.exe` (Windows) or `./PkgMergeGui` (Linux/macOS). By default it opens a **small native window** with the
+same flow as the old page: source packages, output folder, format toggle, precheck, merge, progress. No browser process,
+no embedded web view, no local HTTP server. The look is a classic early-90s desktop (putty grey, real bevels, one ink-blue accent) built from three numbered steps. You can drag files onto the path boxes, and Ctrl+O, Ctrl+Enter, Ctrl+L and F11 (full screen) work as shortcuts; there is a light and a dark theme and a one-click compact view.
 
-Closing the window quits the app (it won't keep running invisibly in the background), except it will finish an
-in-progress merge first if you close it mid-merge.
+1. Pick the base game `.pkg`, the update `.pkg`, and the output folder with the Browse buttons (or paste paths).
+2. Choose `.pkgz` (compressed) or `.pkg` (classic), and toggle Recompress data.
+3. Press Check files first. PkgMerge shows the exact output size, free space, and an estimated time before writing anything.
+4. Press Start merge. The window shows live phase, percentage, speed, ETA, and the engine log.
+5. When it finishes, Open folder takes you to the result. `.pkgz` output reminds you to copy your `.pkgz` reader.
+
+The window is a scrollable control panel, so it stays usable when resized small. The merge itself still runs through the
+same embedded engine as the CLI and the browser UI.
+
+### Other modes
+
+- `PkgMergeGui --tui` opens the terminal fallback (whole-frame redraws, resize-safe, no browser).
+- `PkgMergeGui --web`, `PkgMergeGui-Web.cmd`, or `PkgMergeGui-Web.sh` opens the original page UI.
+- `PkgMergeGui --selftest` remains the headless HTTP smoke-test mode.
+
+All three interfaces expose the same `.pkgz` / `.pkg` toggle and the same preflight logic.
 
 ## Updates
 

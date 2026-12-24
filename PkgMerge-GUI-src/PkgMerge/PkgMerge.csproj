@@ -11,4 +11,9 @@
   <ItemGroup>
     <ProjectReference Include="../LibOrbisPkg/LibOrbisPkg.Core/LibOrbisPkg.Core.csproj" />
   </ItemGroup>
+  <!-- Pure-managed codecs: no native DLLs, so the single-file Windows/Linux releases are unaffected. -->
+  <ItemGroup>
+    <PackageReference Include="Lzma.Net" Version="5.8.4.4" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+  </ItemGroup>
 </Project>

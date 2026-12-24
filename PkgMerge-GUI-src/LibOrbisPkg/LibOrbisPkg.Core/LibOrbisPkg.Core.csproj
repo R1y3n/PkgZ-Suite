@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <RootNamespace>LibOrbisPkg</RootNamespace>
-    <LangVersion>7.3</LangVersion>
+    <LangVersion>12</LangVersion>
     <Platforms>AnyCPU</Platforms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>CORE</DefineConstants>

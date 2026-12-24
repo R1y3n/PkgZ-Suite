@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.MemoryMappedFiles;
@@ -10,7 +10,7 @@ namespace LibOrbisPkg.PFS
   /// <summary>
   /// Class allowing parallel readonly access to a PFS archive
   /// </summary>
-  public class PfsReader
+  public class PfsReader : IDisposable
   {
     /// <summary>
     /// Represents a file or directory in a PFS image.
@@ -60,6 +60,36 @@ namespace LibOrbisPkg.PFS
         }
       }
     }
+    /// <summary>Plain-data copy of the on-disk inode fields needed by external readers/containers.</summary>
+    public sealed class InodeInfo
+    {
+      public uint Number;
+      public ushort Mode;
+      public ushort Nlink;
+      public uint Flags;
+      public long Size;
+      public long SizeCompressed;
+      public long Time1Sec, Time2Sec, Time3Sec, Time4Sec;
+      public uint Time1Nsec, Time2Nsec, Time3Nsec, Time4Nsec;
+      public uint Uid;
+      public uint Gid;
+      public uint Blocks;
+    }
+
+    /// <summary>Returns a copy of the inode metadata for a node's <see cref="Node.ino"/>.</summary>
+    public InodeInfo GetInodeInfo(uint ino)
+    {
+      var i = dinodes[ino];
+      return new InodeInfo
+      {
+        Number = i.Number, Mode = (ushort)i.Mode, Nlink = i.Nlink, Flags = (uint)i.Flags,
+        Size = i.Size, SizeCompressed = i.SizeCompressed,
+        Time1Sec = i.Time1_sec, Time2Sec = i.Time2_sec, Time3Sec = i.Time3_sec, Time4Sec = i.Time4_sec,
+        Time1Nsec = i.Time1_nsec, Time2Nsec = i.Time2_nsec, Time3Nsec = i.Time3_nsec, Time4Nsec = i.Time4_nsec,
+        Uid = i.Uid, Gid = i.Gid, Blocks = i.Blocks,
+      };
+    }
+
     /// <summary>
     /// Represents a file in a PFS image.
     /// </summary>
@@ -243,12 +273,21 @@ namespace LibOrbisPkg.PFS
     private File LoadFile(uint dinode, Dir parent, string name)
     {
       int[] blocks = null;
-      if(dinodes[dinode].Blocks > 1 && dinodes[dinode].DirectBlocks[1] != -1)
+      bool listedContiguous = false;
+      if (dinodes[dinode].Blocks > 1 && dinodes[dinode].DirectBlocks[1] != -1 && !hdr.Mode.HasFlag(PfsMode.Signed))
       {
-        if (!hdr.Mode.HasFlag(PfsMode.Signed))
-        {
-          throw new Exception("Unsigned PFS images probably shouldn't have noncontiguous blocks");
-        }
+        // Unsigned images keep a multi-block file contiguous. Some writers (including this toolkit's builder, for a
+        // flat_path_table spanning several blocks) list every block explicitly instead of marking db[1] = -1. That is
+        // still contiguous, so accept it; only genuinely scattered unsigned files are an error.
+        var di = dinodes[dinode];
+        long nb = Math.Min((long)di.Blocks, 12);
+        listedContiguous = di.Blocks <= 12;
+        for (int i = 1; i < nb && listedContiguous; i++) if (di.DirectBlocks[i] != di.DirectBlocks[0] + i) listedContiguous = false;
+        if (!listedContiguous)
+          throw new Exception("Unsigned PFS image has a noncontiguous file (" + name + ", " + di.Blocks + " blocks), which is not supported");
+      }
+      if(!listedContiguous && dinodes[dinode].Blocks > 1 && dinodes[dinode].DirectBlocks[1] != -1)
+      {
         blocks = new int[dinodes[dinode].Blocks];
         var remainingBlocks = (long)dinodes[dinode].Blocks;
         var sigsPerBlock = hdr.BlockSize / 36;
@@ -298,6 +337,17 @@ namespace LibOrbisPkg.PFS
         ino = dinode,
         blocks = blocks,
       };
+    }
+
+    public void Dispose()
+    {
+      reader?.Dispose();
+      dinodes = null;
+      root = null;
+      uroot = null;
+      sectorBuf = null;
+      sectorStream?.Dispose();
+      sectorStream = null;
     }
   }
 }

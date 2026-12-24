@@ -25,6 +25,7 @@ static class Updater
         try { await CheckAndStage(ct); } catch (Exception ex) { Status.LastError = Short(ex.Message); }
 
         if (Status.StagedDir == null) return;   // nothing to apply, or the check failed -- try again next launch
+        if (!settings.AutoUpdateEnabled) return; // check always runs on boot; auto-install is optional
 
         // Never interrupt a running merge: wait for it to be idle before swapping files and relaunching.
         while (!ct.IsCancellationRequested)

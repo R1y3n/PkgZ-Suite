@@ -26,6 +26,9 @@ cat << 'EOF' > dist/linux-x64/PkgMergeGui
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$HOME/.cache/pkgmergegui/native"
 export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$HOME/.cache/pkgmergegui/native"
+# Encourage .NET to return committed heap segments to the OS after a .pkgz merge
+# frees large LOH allocations. Soft limit: the runtime may exceed it if needed.
+export DOTNET_GCHeapHardLimit=805306368
 exec "$HERE/PkgMergeGui.bin" "$@"
 EOF
 

@@ -10,7 +10,7 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
-    <!-- Hides the console window on Windows once published; harmless on Linux/macOS (ignored). -->
+    <!-- Native GUI has no console on Windows; the TUI switch allocates one explicitly when requested. -->
     <OutputType Condition="'$(Configuration)'=='Release'">WinExe</OutputType>
     <UseWindowsForms>false</UseWindowsForms>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -28,6 +28,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="wwwroot\**\*" />
+    <AvaloniaResource Include="wwwroot\logo.png" />
   </ItemGroup>
   <!-- ZlibEngine calls the runtime's compression ABI directly. Keep that native asset in the
        single-file native bundle; the linker cannot infer it from the DllImport string. -->
@@ -36,5 +37,10 @@
       <AssetType>runtime</AssetType>
       <CopyLocal>true</CopyLocal>
     </NativeCopyLocalItems>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.0" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="11.2.0" />
   </ItemGroup>
 </Project>

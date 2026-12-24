@@ -52,7 +52,7 @@ public sealed class MergeJob
     string? pendingOutDir, pendingContentHint;
 
     /// <summary>Starts the real merge. Returns false (without starting anything) if a job is already running.</summary>
-    public bool Start(AppSettings settings, string basePkg, string updatePkg, string outDir, bool recompress, bool verify)
+    public bool Start(AppSettings settings, string basePkg, string updatePkg, string outDir, bool recompress, bool verify, bool pkgz)
     {
         lock (gate)
         {
@@ -64,7 +64,7 @@ public sealed class MergeJob
             telemetrySettings = settings;
         }
         Broadcast();
-        _ = Task.Run(() => RunProcess(basePkg, updatePkg, outDir, recompress, verify));
+        _ = Task.Run(() => RunProcess(basePkg, updatePkg, outDir, recompress, verify, pkgz));
         return true;
     }
 
@@ -79,13 +79,14 @@ public sealed class MergeJob
         }
     }
 
-    void RunProcess(string basePkg, string updatePkg, string outDir, bool recompress, bool verify)
+    void RunProcess(string basePkg, string updatePkg, string outDir, bool recompress, bool verify, bool pkgz)
     {
         var sw = Stopwatch.StartNew();
         try
         {
             var args = "--progress ";
             if (recompress) args += "--recompress ";
+            if (pkgz) args += "--pkgz ";
             args += "--verify " + (verify ? "fast" : "none") + " ";
             args += Quote(basePkg) + " " + Quote(updatePkg) + " " + Quote(outDir);
             lock (gate) runActive = true;
@@ -188,6 +189,12 @@ public sealed class MergeJob
                     OutputPath = d.GetProperty("path").GetString();
                     OutputBytes = d.GetProperty("sizeBytes").GetInt64();
                     Phase = "built"; PhaseLabel = "Package built - checking it"; Percent = 100; BytesPerSecond = null; EtaSeconds = null;
+                    break;
+                case "finished":
+                    OutputPath = d.GetProperty("path").GetString();
+                    OutputBytes = d.GetProperty("sizeBytes").GetInt64();
+                    Phase = "built"; PhaseLabel = "Package ready"; Percent = 100; BytesPerSecond = null; EtaSeconds = null;
+                    Status = JobStatus.Done;
                     break;
                 case "error":
                     Status = JobStatus.Failed;

@@ -37,22 +37,35 @@ namespace LibOrbisPkg.PKG
       Logger = logger ?? Console.WriteLine;
       InitPkg();
       var totalSize = (long)(pkg.Header.body_offset + pkg.Header.body_size + pkg.Header.pfs_image_size);
+      Tuple<byte[], byte[]> precomputed = null;
+      // Reserve the disk space up front (posix_fallocate on Linux): contiguous extents, no lazy allocation during the
+      // page-fault storm, and a clean IOException instead of a SIGBUS crash if the disk fills mid-write.
+      using (new FileStream(filename, new FileStreamOptions
+      {
+        Mode = FileMode.Create, Access = FileAccess.ReadWrite, Share = FileShare.None, PreallocationSize = totalSize
+      })) { }
       var pkgFile = MemoryMappedFile.CreateFromFile(
-        filename, 
-        FileMode.Create,
+        filename,
+        FileMode.Open,
         mapName: null,
         totalSize);
       if (pkg.Header.content_type != ContentType.AL)
       {
-        outerPfs.WriteImage(pkgFile, (long)pkg.Header.pfs_image_offset);
-        if (pkg.Header.content_type == ContentType.GD)
+        bool gd = pkg.Header.content_type == ContentType.GD;
+        if (gd)
         {
-          Logger("Calculating PlayGo digests in parallel...");
-          CalcPlaygoDigests(pkg, pkgFile);
+          // PlayGo chunk digests are produced inside the signing workers (see PfsBuilder.ChunkDigestTarget)
+          outerPfs.ChunkDigestTarget = pkg.ChunkSha.FileData;
+          outerPfs.ChunkDigestBase = (long)pkg.Header.pfs_image_offset / 0x10000;
         }
+        outerPfs.WriteImage(pkgFile, (long)pkg.Header.pfs_image_offset);
+        Logger(gd && !outerPfs.ChunkDigestsComputed
+          ? "Calculating PlayGo and image digests in one pass..."
+          : "Calculating image digests...");
+        precomputed = ComputeImageDigests(pkg, pkgFile, gd && !outerPfs.ChunkDigestsComputed);
       }
       using (var pkgStream = pkgFile.CreateViewStream(0, totalSize, MemoryMappedFileAccess.ReadWrite))
-        FinishPkg(pkgStream);
+        FinishPkg(pkgStream, precomputed);
 
       pkgFile.Dispose();
       return pkg;
@@ -111,14 +124,22 @@ namespace LibOrbisPkg.PKG
     /// Computes the final digests and writes them to the PKG
     /// </summary>
     /// <param name="pkgStream">PKG file stream</param>
-    private void FinishPkg(Stream pkgStream)
+    private void FinishPkg(Stream pkgStream, Tuple<byte[], byte[]> precomputed = null)
     {
       if (pkg.Header.content_type != ContentType.AL)
       {
-        Logger("Calculating SHA256 of finished outer PFS...");
         // Set PFS Image 1st block and full SHA256 hashes (mount image)
-        pkg.Header.pfs_signed_digest = Crypto.Sha256(pkgStream, (long)pkg.Header.pfs_image_offset, 0x10000);
-        pkg.Header.pfs_image_digest = Crypto.Sha256(pkgStream, (long)pkg.Header.pfs_image_offset, (long)pkg.Header.pfs_image_size);
+        if (precomputed != null)
+        {
+          pkg.Header.pfs_signed_digest = precomputed.Item1;
+          pkg.Header.pfs_image_digest = precomputed.Item2;
+        }
+        else
+        {
+          Logger("Calculating SHA256 of finished outer PFS...");
+          pkg.Header.pfs_signed_digest = Crypto.Sha256(pkgStream, (long)pkg.Header.pfs_image_offset, 0x10000);
+          pkg.Header.pfs_image_digest = Crypto.Sha256(pkgStream, (long)pkg.Header.pfs_image_offset, (long)pkg.Header.pfs_image_size);
+        }
       }
 
       foreach(var a in pkg.CalcGeneralDigests())
@@ -203,6 +224,52 @@ namespace LibOrbisPkg.PKG
           new SubStream(s, entry.meta.DataOffset, size).CopyTo(ms);
         }
         pkg.Header.sc_entries2_hash = Crypto.Sha256(ms);
+      }
+    }
+
+    /// <summary>
+    /// One read pass over the finished outer PFS image that produces everything derived from its final bytes:
+    /// the first-block digest, the whole-image digest (inherently sequential, so it runs on its own task) and, for GD
+    /// packages, the PlayGo per-64-KiB chunk digests (parallel across all cores). The image is walked in 4 MiB windows so
+    /// both consumers hit the same cache-hot data, and it is hashed straight from the mapping (no copies).
+    /// </summary>
+    private unsafe Tuple<byte[], byte[]> ComputeImageDigests(Pkg pkg, MemoryMappedFile file, bool playgo)
+    {
+      const int CH = 0x10000;
+      const int WINDOW = 64;   // chunks per window (4 MiB)
+      long size = (long)pkg.Header.pfs_image_size;
+      long chunkOffset = (long)pkg.Header.pfs_image_offset / CH;
+      long nChunks = size / CH;
+      var chunkSha = playgo ? pkg.ChunkSha.FileData : null;
+      using (var view = file.CreateViewAccessor((long)pkg.Header.pfs_image_offset, size, MemoryMappedFileAccess.Read))
+      using (var inc = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+      {
+        var h = view.SafeMemoryMappedViewHandle;
+        byte* acquired = null;
+        h.AcquirePointer(ref acquired);
+        try
+        {
+          nint root = (nint)(acquired + view.PointerOffset);
+          var signed = SHA256.HashData(new ReadOnlySpan<byte>((byte*)root, (int)Math.Min(size, CH)));
+          for (long c0 = 0; c0 < nChunks; c0 += WINDOW)
+          {
+            long c1 = Math.Min(nChunks, c0 + WINDOW);
+            long a0 = c0;
+            var seq = System.Threading.Tasks.Task.Run(() => inc.AppendData(new ReadOnlySpan<byte>((byte*)root + a0 * CH, (int)((c1 - a0) * CH))));
+            if (chunkSha != null)
+              Parallel.For(c0, c1, new ParallelOptions { MaxDegreeOfParallelism = PFS.PfsBuilder.Threads }, () => new byte[32], (c, st, tmp) =>
+              {
+                SHA256.HashData(new ReadOnlySpan<byte>((byte*)root + c * CH, CH), tmp);
+                Buffer.BlockCopy(tmp, 0, chunkSha, (int)(chunkOffset + c) * 4, 4);
+                return tmp;
+              }, _ => { });
+            seq.Wait();
+          }
+          if (size % CH != 0)   // never happens for PFS images (whole 64 KiB blocks) but keep the digest exact
+            inc.AppendData(new ReadOnlySpan<byte>((byte*)root + nChunks * CH, (int)(size - nChunks * CH)));
+          return Tuple.Create(signed, inc.GetHashAndReset());
+        }
+        finally { h.ReleasePointer(); }
       }
     }
 

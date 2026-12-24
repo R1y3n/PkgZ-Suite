@@ -49,7 +49,7 @@ const ICONS = {
 const S = {
   settings: null,
   screen: 'loading',
-  pick: { base: null, update: null, outDir: null, baseInfo: null, updateInfo: null },
+  pick: { base: null, update: null, outDir: null, baseInfo: null, updateInfo: null, format: 'pkgz' },
   preflight: null,
   preflightLoading: false,
   es: null,
@@ -153,6 +153,12 @@ function pickRowHtml(kind, label, hint, value, info) {
     </div>`;
 }
 
+function formatHint(fmt) {
+  return fmt === 'pkg'
+    ? 'A standard merged .pkg that any PS4 can install. ~40-45% larger.'
+    : 'A custom container with per-file compression (xz / zstd). Needs a dedicated .pkgz reader on the console.';
+}
+
 function renderPick() {
   const p = S.pick;
   const ready = p.base && p.update && p.outDir;
@@ -164,9 +170,18 @@ function renderPick() {
       ${pickRowHtml('base', 'Base game (.pkg)', 'The original game file', p.base, p.baseInfo)}
       ${pickRowHtml('update', 'Update (.pkg)', 'The update file for the same game', p.update, p.updateInfo)}
       ${pickRowHtml('outDir', 'Save merged file to...', 'Choose a folder with enough free space', p.outDir, null)}
+      <div class="fmt-block">
+        <div class="fmt-title">Output format</div>
+        <div class="seg" id="fmt-seg">
+          <button data-f="pkgz" class="${p.format !== 'pkg' ? 'on' : ''}">.pkgz (compressed)</button>
+          <button data-f="pkg" class="${p.format === 'pkg' ? 'on' : ''}">.pkg (classic)</button>
+        </div>
+        <div class="fmt-hint" id="fmt-hint">${formatHint(p.format)}</div>
+      </div>
       <button class="btn" id="p-continue" ${ready ? '' : 'disabled'} style="margin-top:18px">Merge</button>
     </div>`;
   App.querySelectorAll('[data-pick]').forEach(el => el.onclick = () => startPick(el.dataset.pick));
+  App.querySelectorAll('#fmt-seg button').forEach(el => el.onclick = () => { S.pick.format = el.dataset.f; renderPick(); });
   const btn = document.getElementById('p-continue');
   if (ready) btn.onclick = () => { S.screen = 'preflight'; render(); runPreflight(); };
 }
@@ -244,7 +259,7 @@ function browserRows(l) {
 // ---------------------------------------------------------------- 2. preflight
 async function runPreflight() {
   S.preflightLoading = true; S.preflight = null; render();
-  const r = await api.post('/api/preflight', { basePkg: S.pick.base, updatePkg: S.pick.update, outDir: S.pick.outDir }).catch(e => ({ ok: false, error: String(e) }));
+  const r = await api.post('/api/preflight', { basePkg: S.pick.base, updatePkg: S.pick.update, outDir: S.pick.outDir, format: S.pick.format }).catch(e => ({ ok: false, error: String(e) }));
   S.preflightLoading = false; S.preflight = r; render();
 }
 function renderPreflight() {
@@ -283,7 +298,7 @@ function renderPreflight() {
 
 // ---------------------------------------------------------------- 3. progress
 async function startMerge() {
-  const r = await api.post('/api/merge/start', { basePkg: S.pick.base, updatePkg: S.pick.update, outDir: S.pick.outDir, recompress: true, verify: false });
+  const r = await api.post('/api/merge/start', { basePkg: S.pick.base, updatePkg: S.pick.update, outDir: S.pick.outDir, recompress: true, verify: false, format: S.pick.format });
   if (!r.started) { showToast("A merge is already running."); return; }
   S.screen = 'progress'; render();
   subscribeProgress();
@@ -343,9 +358,10 @@ function renderDone() {
     <div class="card center">
       <div class="bigicon good">${ICONS.check}</div>
       <h1>All done!</h1>
-      <p class="lead">Your merged package is ready.</p>
+      <p class="lead">Your merged package is ready${(j.outputPath || '').endsWith('.pkgz') ? ' - copy it and your .pkgz reader to the console.' : '.'}</p>
       <div class="kv" style="text-align:left">
         <div class="k">Saved to</div><div class="v" style="word-break:break-all">${esc(basename(j.outputPath))}</div>
+        <div class="k">Format</div><div class="v">${(j.outputPath || '').endsWith('.pkgz') ? '.pkgz' : '.pkg'}</div>
         <div class="k">Size</div><div class="v">${fmtBytes(j.outputBytes)}</div>
         <div class="k">Took</div><div class="v">${fmtSeconds(j.elapsedSeconds)}</div>
       </div>

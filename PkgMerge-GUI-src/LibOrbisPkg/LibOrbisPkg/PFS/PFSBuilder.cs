@@ -167,7 +167,16 @@ namespace LibOrbisPkg.PFS
     /// </summary>
     /// <param name="file">The memory mapped file</param>
     /// <param name="offset">Start offset of the PFS image in the file</param>
-    public void WriteImage(MemoryMappedFile file, long offset)
+    /// <summary>
+    /// Optional: if set (and the block size is 64 KiB), WriteImage also stores the first 4 bytes of the SHA-256 of every final
+    /// 64 KiB block at ChunkDigestTarget[(ChunkDigestBase + block) * 4] - computed by the signing workers while the block is
+    /// still cache-hot, so no separate pass over the image is needed. ChunkDigestsComputed tells whether that happened.
+    /// </summary>
+    public byte[] ChunkDigestTarget;
+    public long ChunkDigestBase;
+    public bool ChunkDigestsComputed { get; private set; }
+
+    public unsafe void WriteImage(MemoryMappedFile file, long offset)
     {
       using (var viewStream = file.CreateViewStream(offset, CalculatePfsSize(), MemoryMappedFileAccess.ReadWrite))
       {
@@ -180,75 +189,95 @@ namespace LibOrbisPkg.PFS
         byte[] tweakKey = null, dataKey = null;
         if (encrypted) { var keys = Crypto.PfsGenEncKey(properties.EKPFS, hdr.Seed); tweakKey = keys.Item1; dataKey = keys.Item2; }
         var opts = new ParallelOptions { MaxDegreeOfParallelism = PfsBuilder.Threads };
+        int bs = (int)properties.BlockSize;
+        int sectorsPerBlock = bs / xtsSectorSize;
+        long nBlocks = CalculatePfsSize() / bs;
         // Data blocks that were already encrypted by the fused sign+encrypt loop below
-        var fused = new HashSet<long>();
+        var fused = new bool[nBlocks + 1];
+        var chunkTarget = bs == 0x10000 ? ChunkDigestTarget : null;
+        long chunkBase = ChunkDigestBase;
+        var hashed = chunkTarget != null ? new bool[nBlocks + 1] : null;
 
-        if (signed)
+        // Work directly on the mapped memory: no ReadArray/WriteArray staging copies.
+        var handle = view.SafeMemoryMappedViewHandle;
+        byte* acquired = null;
+        handle.AcquirePointer(ref acquired);
+        try
         {
-          Log(encrypted ? "Signing and encrypting data blocks in one parallel pass..." : "Signing in parallel...");
-          ProgressState.SignBlocksTotal = data_sigs.Count;
-          var signKey = Crypto.PfsGenSignKey(properties.EKPFS, hdr.Seed);
-          // Each data block is read once: HMAC over the plaintext, then (if the image is encrypted) XTS-encrypted in
-          // place while it is still hot in cache. Blocks are independent of each other.
-          Parallel.ForEach(
-            data_sigs,
-            opts,
-            () => Tuple.Create(new byte[properties.BlockSize], new HMACSHA256(signKey), encrypted ? new XtsBlockTransform(dataKey, tweakKey) : null),
-            (sig, status, local) =>
-            {
-              var sig_buffer = local.Item1;
-              var position = sig.Block * sig_buffer.Length;
-              view.ReadArray(position, sig_buffer, 0, sig_buffer.Length);
-              var mac = local.Item2.ComputeHash(sig_buffer);
-              view.WriteArray(sig.SigOffset, mac, 0, 32);
-              view.Write(sig.SigOffset + 32, (int)sig.Block);
-              if (local.Item3 != null && sig.Block != emptyBlock)
-              {
-                int sectorsPerBlock = sig_buffer.Length / xtsSectorSize;
-                for (int i = 0; i < sectorsPerBlock; i++)
-                  local.Item3.CryptSector(sig_buffer, i * xtsSectorSize, xtsSectorSize, (ulong)(sig.Block * sectorsPerBlock + i), true);
-                view.WriteArray(position, sig_buffer, 0, sig_buffer.Length);
-                lock (fused) fused.Add(sig.Block);
-              }
-              System.Threading.Interlocked.Increment(ref ProgressState.SignBlocksDone);
-              return local;
-            },
-            local => local.Item2.Dispose());
-          // The indirect blocks must be done after, since they rely on data block signatures
-          foreach (var sig in final_sigs)
+          nint root = (nint)(acquired + view.PointerOffset);
+          if (signed)
           {
-            var sig_buffer = new byte[sig.Size];
-            var position = sig.Block * properties.BlockSize;
-            view.ReadArray(position, sig_buffer, 0, sig_buffer.Length);
-            position = sig.SigOffset;
-            view.WriteArray(position, Crypto.HmacSha256(signKey, sig_buffer), 0, 32);
-            view.Write(position + 32, (int)sig.Block);
+            Log(encrypted ? "Signing and encrypting data blocks in one parallel pass..." : "Signing in parallel...");
+            ProgressState.SignBlocksTotal = data_sigs.Count;
+            var signKey = Crypto.PfsGenSignKey(properties.EKPFS, hdr.Seed);
+            // Ascending block order: each worker walks memory forward (readahead / prefetch friendly) instead of the
+            // reversed Stack order, and no lock-protected set is needed.
+            var sigs = data_sigs.ToArray();
+            Array.Sort(sigs, (x, y) => x.Block.CompareTo(y.Block));
+            int emptyBlk = emptyBlock;
+            Parallel.For(0, sigs.Length, opts,
+              () => Tuple.Create(new HMACSHA256(signKey), encrypted ? new XtsBlockTransform(dataKey, tweakKey) : null, new byte[32]),
+              (k, status, local) =>
+              {
+                var sig = sigs[k];
+                byte* b = (byte*)root;
+                var blk = new Span<byte>(b + sig.Block * bs, bs);
+                local.Item1.TryComputeHash(blk, local.Item3, out _);
+                new ReadOnlySpan<byte>(local.Item3).CopyTo(new Span<byte>(b + sig.SigOffset, 32));
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(new Span<byte>(b + sig.SigOffset + 32, 4), (int)sig.Block);
+                if (local.Item2 != null && sig.Block != emptyBlk)
+                {
+                  local.Item2.CryptSectors(blk, (ulong)(sig.Block * sectorsPerBlock), xtsSectorSize, true);
+                  fused[sig.Block] = true;
+                }
+                if (hashed != null)   // block is final now (only metadata blocks are touched later)
+                {
+                  SHA256.HashData(blk, local.Item3);
+                  Buffer.BlockCopy(local.Item3, 0, chunkTarget, (int)((chunkBase + sig.Block) * 4), 4);
+                  hashed[sig.Block] = true;
+                }
+                System.Threading.Interlocked.Increment(ref ProgressState.SignBlocksDone);
+                return local;
+              },
+              local => local.Item1.Dispose());
+            // The indirect blocks must be done after, since they rely on data block signatures (order matters: LIFO)
+            Span<byte> mac = stackalloc byte[32];
+            foreach (var sig in final_sigs)
+            {
+              byte* b = (byte*)root;
+              HMACSHA256.HashData(signKey, new ReadOnlySpan<byte>(b + sig.Block * bs, sig.Size), mac);
+              mac.CopyTo(new Span<byte>(b + sig.SigOffset, 32));
+              System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(new Span<byte>(b + sig.SigOffset + 32, 4), (int)sig.Block);
+            }
+          }
+
+          if (encrypted)
+          {
+            Log("Encrypting remaining (metadata) sectors...");
+            // Everything from block 1 on that the fused pass did not already encrypt, except the (unencrypted) empty block.
+            var todo = new List<int>();
+            for (int blk = 1; blk < nBlocks; blk++) if (blk != emptyBlock && !fused[blk]) todo.Add(blk);
+            Parallel.ForEach(todo, opts, () => new XtsBlockTransform(dataKey, tweakKey), (blk, st, x) =>
+            {
+              x.CryptSectors(new Span<byte>((byte*)root + (long)blk * bs, bs), (ulong)((long)blk * sectorsPerBlock), xtsSectorSize, true);
+              return x;
+            }, _ => { });
+          }
+          if (hashed != null)
+          {
+            // metadata blocks, header block and the empty block: final only now
+            var rest = new List<int>();
+            for (int blk = 0; blk < nBlocks; blk++) if (!hashed[blk]) rest.Add(blk);
+            Parallel.ForEach(rest, opts, () => new byte[32], (blk, st, tmp) =>
+            {
+              SHA256.HashData(new ReadOnlySpan<byte>((byte*)root + (long)blk * bs, bs), tmp);
+              Buffer.BlockCopy(tmp, 0, chunkTarget, (int)((chunkBase + blk) * 4), 4);
+              return tmp;
+            }, _ => { });
+            ChunkDigestsComputed = true;
           }
         }
-
-        if (encrypted)
-        {
-          Log("Encrypting remaining (metadata) sectors...");
-          int sectorsPerBlock = (int)(properties.BlockSize / (uint)xtsSectorSize);
-          Parallel.ForEach(
-            // generates sector indices for each sector to be encrypted (skipping blocks already done above)
-            XtsSectorGen().Where(sec => !fused.Contains(sec / sectorsPerBlock)),
-            opts,
-            // generates thread-local data
-            () => Tuple.Create(new XtsBlockTransform(dataKey, tweakKey), new byte[xtsSectorSize]),
-            // Loop body
-            (xtsSector, loopState, localData) =>
-            {
-              var (transformer, sectorBuffer) = localData;
-              var sectorOffset = xtsSector * xtsSectorSize;
-              view.ReadArray(sectorOffset, sectorBuffer, 0, xtsSectorSize);
-              transformer.EncryptSector(sectorBuffer, (ulong)xtsSector);
-              view.WriteArray(sectorOffset, sectorBuffer, 0, xtsSectorSize);
-              return localData;
-            },
-            // Finalizer
-            local => { });
-        }
+        finally { handle.ReleasePointer(); }
       }
     }
 

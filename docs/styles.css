@@ -190,6 +190,8 @@ h2{font-size:clamp(23px,3.2vw,32px);line-height:1.15;letter-spacing:-.02em;margi
 .flow span{font-size:10px;color:var(--acid);font-weight:800}
 .flow b{display:block;font-size:12px;margin:8px 0 4px;letter-spacing:.08em}
 .flow p{margin:0;font-size:11px;color:var(--muted)}
+.usage-note{margin:14px 0 0;font-size:11.5px;color:var(--muted);border-left:2px solid var(--acid);padding-left:10px}
+.usage-note b{color:var(--acid)}
 
 /* cta + footer */
 .cta{

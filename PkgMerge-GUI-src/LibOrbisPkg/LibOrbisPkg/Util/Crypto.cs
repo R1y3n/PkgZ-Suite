@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Security.Cryptography;
 using System.Collections.Generic;
 using System.IO;
@@ -259,9 +259,24 @@ namespace LibOrbisPkg.Util
     /// </summary>
     public static byte[] Sha256(Stream data, long start, long length)
     {
-      using (var s = new SubStream(data, start, length))
+      // Large reads straight into IncrementalHash (the old SubStream + ComputeHash(Stream) path moved 4 KiB per call).
+      using (var inc = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
       {
-        return Sha256(s);
+        var buf = System.Buffers.ArrayPool<byte>.Shared.Rent(1 << 20);
+        try
+        {
+          data.Position = start;
+          long left = length;
+          while (left > 0)
+          {
+            int n = data.Read(buf, 0, (int)Math.Min(buf.Length, left));
+            if (n <= 0) break;
+            inc.AppendData(buf, 0, n);
+            left -= n;
+          }
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buf); }
+        return inc.GetHashAndReset();
       }
     }
 
